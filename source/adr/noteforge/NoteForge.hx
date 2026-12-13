@@ -293,7 +293,7 @@ class NoteForge
 		layer.hitLen[l] = len > 0 ? t + len - pos : 0;
 		holdEnd[l] = len > 0 ? t + len : Math.NEGATIVE_INFINITY;
 
-		if(game.combo < 2147483647) game.combo++; // no more 9999 cap, just dont wrap negative
+		if(game.combo < 9007199254740991.0) game.combo++; // exact integer range of a Haxe Float
 		var r:backend.Rating = @:privateAccess game.popUpScore(null, Math.abs(t - pos + ClientPrefs.data.ratingOffset));
 		if(r.noteSplash) layer.splashT[l] = pos;
 		game.health += 0.023 * game.healthGain;
@@ -315,7 +315,7 @@ class NoteForge
 			game.opponentVocals.volume = 0;
 			@:privateAccess game.doDeathCheck(true);
 		}
-		var last:Int = game.combo;
+		var last:Float = game.combo;
 		game.combo = 0;
 		game.health -= 0.1 * n * game.healthLoss;
 		game.songScore -= 10 * n;
@@ -350,6 +350,10 @@ class NoteForge
 			if (fresh && l < keys)
 			{
 				opponentHeadHit = true;
+				// Opponent note heads are processed here in NoteForge (they do not
+				// pass through PlayState.opponentNoteHit()). Advance the live count
+				// only when this head is reached, never from chart-time estimates.
+				@:privateAccess game.recordNoteCount(true);
 				if (game.popupNoteCount < 9007199254740991.0) game.popupNoteCount++;
 			}
 			var ch:Character = l < keys ? game.dad : game.boyfriend;
@@ -360,7 +364,7 @@ class NoteForge
 				// judgement popup here when a NoteForge player note is reached.
 				// Opponent notes must not produce player rating/combo popups.
 				if (bot && l >= keys) {
-					if (game.combo < 2147483647) game.combo++;
+					if (game.combo < 9007199254740991.0) game.combo++;
 					var popupRating:backend.Rating = @:privateAccess game.popUpScore(null,
 						Math.abs(hit - t + ClientPrefs.data.ratingOffset));
 					if (popupRating.noteSplash) layer.splashT[l] = hit;
@@ -398,7 +402,7 @@ class NoteForge
 			luaVars();
 		}
 
-		game.setChartNoteStats(chartNotesPassed, oppChartNotesPassed, chartNPS, oppChartNPS);
+		game.setChartNoteStats(chartNotesPassed, oppChartNotesPassed, store.totals[NoteForgeStore.PLAYER], store.totals[NoteForgeStore.OPP], chartNPS, oppChartNPS);
 
 		if(statsTxt != null) {
 			var s:String = 'Rendered Notes: ' + num(layer.drawnNotes) + ' (Max ' + num(layer.maxDrawn) + ')'

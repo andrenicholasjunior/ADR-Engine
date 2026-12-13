@@ -1,0 +1,15 @@
+Andres Hud V0.2.1 - compact Botplay overlay fix
+
+Changes:
+1. The five-panel layout retains the Lua reference's natural per-label widths for short values.
+2. The complete Botplay row is capped at 58% of the game viewport width. Large counts scale the row and text down together instead of stretching panels across the screen.
+3. Panel height remains fixed at 35px; only the horizontal layout and text scale are reduced when necessary.
+4. ScoreTxt continues to receive the shared count values, but its long equation is hidden while Andres Hud is enabled so it cannot draw over the five panels.
+5. Rating, combo, and cumulative number popup sprites are suppressed in Andres Botplay mode. The five panels are the single visible count display in that mode.
+6. Existing combo-number sprites are cleared when Andres Botplay activates to remove leftovers from before the mode switch.
+7. The panel values continue to be formatted by PlayState's shared formatNoteCount() method, using the same opponent/player/total counters as ScoreTxt and the combo-number popup system.
+
+Installation note:
+- This is a replacement source folder only.
+- Do not keep the old andreshud.lua modchart active alongside the native AndresHud option; that would draw a second independent HUD.
+- Build and test on the target platform; a full Haxe build was not available in this packaging environment.

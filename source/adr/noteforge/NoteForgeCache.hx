@@ -9,7 +9,7 @@ import adr.noteforge.NoteForgeNativeBridge;
 class NoteForgeCache
 {
 	public static inline var MAGIC:String = 'NFORGE01';
-	public static inline var VERSION:Int = 2;
+	public static inline var VERSION:Int = 3;
 	inline static var HEADER:Int = 64;
 
 	inline public static var BLOCK_ENTRIES = 1 << 19;
@@ -62,7 +62,7 @@ class NoteForgeCache
 			var head:Bytes = Bytes.alloc(HEADER);
 			NoteForgeNativeBridge.readAt(f, 0, head, 0, HEADER);
 			if (head.getString(0, 8) != MAGIC) throw 'not a note cache';
-			if (head.getInt32(8) > VERSION) throw 'made by a newer version';
+			if (head.getInt32(8) != VERSION) throw 'outdated NoteForge cache version; rebuilding with 64-bit note counters';
 			var at:Float = head.getDouble(16);
 			var comp:Int = Std.int(head.getDouble(24));
 			var rawLen:Int = Std.int(head.getDouble(32));

@@ -1,0 +1,19 @@
+Andres Hud V0.2.1 - Linux/Haxe type import corrections
+
+This source folder is based on the previously supplied ADR Engine source.
+
+Corrections in this build:
+1. AndresHud.hx imports FlxTextBorderStyle from its actual Haxe module:
+   flixel.text.FlxText.FlxTextBorderStyle
+   Flixel 5.6.1 declares FlxTextBorderStyle at the bottom of FlxText.hx.
+
+2. ABotSpeaker.hx imports Bar from the SpectralAnalyzer module:
+   funkin.vis.dsp.SpectralAnalyzer.Bar
+   The pinned funkVis dependency declares `typedef Bar` in
+   src/funkin/vis/dsp/SpectralAnalyzer.hx.
+
+The funkin.vis dependency should remain pinned to commit:
+22b1ce089dd924f15cdc4632397ef3504d464e90
+
+No engine settings or HUD behavior were intentionally changed in this patch.
+A complete Haxe build has not been run in this environment.

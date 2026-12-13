@@ -158,14 +158,16 @@ class Song
 		_lastPath = Paths.json('$formattedFolder/$formattedSong');
 
 		#if cpp
-		// Prefer the regular JSON chart, but accept Rust Editor binary bundles as the primary chart.
-		if (!FileSystem.exists(_lastPath))
-		{
-			var zstPath:String = Paths.getPath('data/$formattedFolder/$formattedSong.bin.zst');
-			var binPath:String = Paths.getPath('data/$formattedFolder/$formattedSong.bin');
-			if (FileSystem.exists(zstPath)) _lastPath = zstPath;
-			else if (FileSystem.exists(binPath)) _lastPath = binPath;
-		}
+		// Binary chart exports are authoritative when present. Prefer ADRCBINF,
+		// then Rust Editor BIN.ZST/BIN, and finally fall back to JSON.
+		// Previously JSON won whenever both files existed, so the game silently
+		// played the original chart instead of the compact billion-note export.
+		var adrcPath:String = findChartBinary(formattedFolder, formattedSong, '.adrcbinf');
+		var zstPath:String = findChartBinary(formattedFolder, formattedSong, '.bin.zst');
+		var binPath:String = findChartBinary(formattedFolder, formattedSong, '.bin');
+		if (FileSystem.exists(adrcPath)) _lastPath = adrcPath;
+		else if (FileSystem.exists(zstPath)) _lastPath = zstPath;
+		else if (FileSystem.exists(binPath)) _lastPath = binPath;
 		#end
 
 		_stripped = false;
@@ -180,12 +182,14 @@ class Song
 				_lastPath = Paths.json('$formattedFolder/$formattedSong');
 			}
 		}
-		// The difficulty-suffix fallback above may change the chart stem; resolve its binary sibling too.
+		// The difficulty-suffix fallback above may change the chart stem; resolve binary siblings too.
 		if (!FileSystem.exists(_lastPath))
 		{
-			var alternateZst:String = Paths.getPath('data/$formattedFolder/$formattedSong.bin.zst');
-			var alternateBin:String = Paths.getPath('data/$formattedFolder/$formattedSong.bin');
-			if (FileSystem.exists(alternateZst)) _lastPath = alternateZst;
+			var alternateAdr:String = findChartBinary(formattedFolder, formattedSong, '.adrcbinf');
+			var alternateZst:String = findChartBinary(formattedFolder, formattedSong, '.bin.zst');
+			var alternateBin:String = findChartBinary(formattedFolder, formattedSong, '.bin');
+			if (FileSystem.exists(alternateAdr)) _lastPath = alternateAdr;
+			else if (FileSystem.exists(alternateZst)) _lastPath = alternateZst;
 			else if (FileSystem.exists(alternateBin)) _lastPath = alternateBin;
 		}
 		var packed:String = adrFor(formattedFolder, formattedSong);
@@ -215,6 +219,14 @@ class Song
 			}
 		}
 		#if sys
+		else if(adr.noteforge.NoteForgeADRCBINFReader.isPath(_lastPath))
+		{
+			if (!ClientPrefs.data.enableNoteForge)
+				throw 'ADRCBINF charts require NoteForge. Enable NoteForge in the performance settings.';
+			var entry:adr.noteforge.NoteForgeCache.CacheEntry = adr.noteforge.NoteForge.prepare(_lastPath);
+			_stripped = true;
+			return adr.noteforge.NoteForgeADRCBINFReader.songObject(_lastPath, jsonInput);
+		}
 		else if(adr.noteforge.NoteForgeBinZstReader.isBinaryPath(_lastPath))
 		{
 			if (!ClientPrefs.data.enableNoteForge)
@@ -249,6 +261,29 @@ class Song
 	}
 
 	#if cpp
+	/**
+	 * Resolve Rust Editor binary charts using the same asset/mod lookup rules as
+	 * JSON charts. Paths.getPath covers the active mod, global mods, current
+	 * asset level, and shared assets. The extra mod scan also supports charts
+	 * placed in any installed mod folder, even when that mod is not marked
+	 * runsGlobally in modsList.
+	 */
+	static function findChartBinary(folder:String, song:String, extension:String):String
+	{
+		var relative:String = 'data/$folder/$song$extension';
+		var resolved:String = Paths.getPath(relative);
+		if (FileSystem.exists(resolved)) return resolved;
+
+		#if MODS_ALLOWED
+		for (mod in Mods.getModDirectories())
+		{
+			var modPath:String = Paths.mods('$mod/$relative');
+			if (FileSystem.exists(modPath)) return modPath;
+		}
+		#end
+		return resolved;
+	}
+
 	static function firstPart(dir:String):String
 	{
 		if(!FileSystem.exists(dir) || !FileSystem.isDirectory(dir)) return null;

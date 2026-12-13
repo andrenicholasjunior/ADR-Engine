@@ -36,7 +36,7 @@ class EditorPlayState extends MusicBeatSubstate
 	var playerStrums:FlxTypedGroup<StrumNote>;
 	var grpNoteSplashes:FlxTypedGroup<NoteSplash>;
 	
-	var combo:Int = 0;
+	var combo:Float = 0.0;
 	var popupNoteCount:Float = 0.0;
 	var lastRating:FlxSprite;
 	var lastCombo:FlxSprite;
@@ -48,9 +48,9 @@ class EditorPlayState extends MusicBeatSubstate
 		'note_right'
 	];
 	
-	var songHits:Int = 0;
-	var songMisses:Int = 0;
-	var opponentHits:Int = 0;
+	var songHits:Float = 0.0;
+	var songMisses:Float = 0.0;
+	var opponentHits:Float = 0.0;
 	var songLength:Float = 0;
 	var songSpeed:Float = 1;
 	
@@ -866,8 +866,9 @@ class EditorPlayState extends MusicBeatSubstate
 
 		if (!note.isSustainNote)
 		{
-			combo++;
-			if(combo > 9999) combo = 9999;
+			// Float keeps combo exact through 2^53; do not clamp editor playtest
+			// combos to the old four-digit display limit.
+			if (combo < 9007199254740991.0) combo++;
 			popUpScore(note);
 		}
 

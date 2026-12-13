@@ -1,0 +1,17 @@
+Andres Hud V0.2.1 - PlayState Shared Counter Integration
+
+The note-count source of truth lives in states/PlayState.hx.
+
+- recordNoteCount() updates the opponent/player count and the rolling NPS timestamps.
+- setChartNoteStats() synchronizes NoteForge chart-passed counts and per-side NPS.
+- getScoreTextTotalNoteCount() is the single total-count calculation.
+- updateScoreText() uses that total for ScoreTxt and AndresHud, and mirrors it to
+  popupNoteCount for compatibility with existing scripts.
+- addComboNumberPopup() uses the same comma formatter as ScoreTxt.
+- Combo-number popups use the shared ScoreTxt total when Andres Hud or
+  countBothNumbers is enabled.
+- NoteForge no longer increments a separate popupNoteCount; its chart stats refresh
+  the shared PlayState counts before a deferred combined popup is drawn.
+
+The five-panel renderer remains in objects/AndresHud.hx, but its values and counting
+are driven by PlayState. No Lua HUD script is required for this native feature.

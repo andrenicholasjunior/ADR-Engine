@@ -18,7 +18,7 @@ class NoteForgeBuilder
 		addCount(timeMs, lane, lengthMs, 1);
 
 	/** Add a batch of notes at one timestamp without allocating one entry per note. */
-	public inline function addCount(timeMs:Float, lane:Int, lengthMs:Float, count:Int):Void
+	public inline function addCount(timeMs:Float, lane:Int, lengthMs:Float, count:Float):Void
 	{
 		if (Math.isNaN(timeMs) || Math.isNaN(lengthMs) || lane < 0 || lane >= laneCount || count < 1) {
 			dropped++;
@@ -46,7 +46,7 @@ class NoteForgeBuilder
 class BuilderLane
 {
 	public var times:Array<Float> = [];
-	public var counts:Array<Int> = [];
+	public var counts:Array<Float> = [];
 
 	public var lens:Array<Float> = [];
 	public var length:Int = 0;
@@ -57,7 +57,7 @@ class BuilderLane
 
 	public function new() {}
 
-	public inline function add(us:Float, lenUs:Float, count:Int):Void
+	public inline function add(us:Float, lenUs:Float, count:Float):Void
 	{
 		notes += count;
 		if(us == last) {
@@ -108,8 +108,8 @@ class BuilderLane
 	function sortAll():Void
 	{
 		var n:Int = length;
-		var t:Array<Float> = times, c:Array<Int> = counts, l:Array<Float> = lens;
-		var t2:Array<Float> = [], c2:Array<Int> = [], l2:Array<Float> = [];
+		var t:Array<Float> = times, c:Array<Float> = counts, l:Array<Float> = lens;
+		var t2:Array<Float> = [], c2:Array<Float> = [], l2:Array<Float> = [];
 		t2[n - 1] = 0;
 		c2[n - 1] = 0;
 		l2[n - 1] = 0;

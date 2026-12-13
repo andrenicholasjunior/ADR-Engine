@@ -9,13 +9,18 @@ import flixel.util.FlxStringUtil;
 import states.StoryMenuState;
 import states.FreeplayState;
 import options.OptionsState;
+import states.editors.VisualsEditorSubState;
 
 class PauseSubState extends MusicBeatSubstate
 {
+	public static var isVisualsEditorOpen:Bool = false;
+	var visualsEditorOriginalVisibility:Array<Bool> = null;
+	var visualsEditorOriginalPersistentUpdate:Bool = false;
+	var visualsEditorOriginalPersistentDraw:Bool = false;
 	var grpMenuShit:FlxTypedGroup<Alphabet>;
 
 	var menuItems:Array<String> = [];
-	var menuItemsOG:Array<String> = ['Resume', 'Restart Song', 'Change Difficulty', 'Options', 'Exit to menu'];
+	var menuItemsOG:Array<String> = ['Resume', 'Restart Song', 'Visuals Editor', 'Change Difficulty', 'Options', 'Exit to menu'];
 	var difficultyChoices = [];
 	var curSelected:Int = 0;
 
@@ -144,6 +149,39 @@ class PauseSubState extends MusicBeatSubstate
 		super.create();
 	}
 	
+	public function enterVisualsEditor():Void
+	{
+		if (visualsEditorOriginalVisibility == null)
+		{
+			visualsEditorOriginalVisibility = [];
+			visualsEditorOriginalPersistentUpdate = persistentUpdate;
+			visualsEditorOriginalPersistentDraw = persistentDraw;
+			for (member in members)
+			{
+				visualsEditorOriginalVisibility.push(member != null ? member.visible : false);
+				if (member != null) member.visible = false;
+			}
+		}
+		isVisualsEditorOpen = true;
+		// Keep the gameplay stage visible and allow it to update while previewing.
+		persistentDraw = true;
+		persistentUpdate = false;
+	}
+
+	public function leaveVisualsEditor():Void
+	{
+		if (visualsEditorOriginalVisibility != null)
+		{
+			for (i in 0...members.length)
+				if (members[i] != null && i < visualsEditorOriginalVisibility.length)
+					members[i].visible = visualsEditorOriginalVisibility[i];
+			visualsEditorOriginalVisibility = null;
+		}
+		persistentUpdate = visualsEditorOriginalPersistentUpdate;
+		persistentDraw = visualsEditorOriginalPersistentDraw;
+		isVisualsEditorOpen = false;
+	}
+
 	function getPauseSong()
 	{
 		var formattedSongName:String = (songName != null ? Paths.formatToSongPath(songName) : '');
@@ -162,6 +200,10 @@ class PauseSubState extends MusicBeatSubstate
 			pauseMusic.volume += 0.01 * elapsed;
 
 		super.update(elapsed);
+
+		// The child Visuals Editor owns input while open. The parent pause menu
+		// must not process the same keys or close itself behind the editor.
+		if (isVisualsEditorOpen) return;
 
 		if(controls.BACK)
 		{
@@ -274,6 +316,9 @@ class PauseSubState extends MusicBeatSubstate
 					practiceText.visible = PlayState.instance.practiceMode;
 				case "Restart Song":
 					restartSong();
+				case 'Visuals Editor':
+					enterVisualsEditor();
+					openSubState(new VisualsEditorSubState(PlayState.instance, false, pauseMusic, this));
 				case "Leave Charting Mode":
 					restartSong();
 					PlayState.chartingMode = false;

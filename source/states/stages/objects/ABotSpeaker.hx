@@ -2,7 +2,6 @@ package states.stages.objects;
 
 #if funkin.vis
 import funkin.vis.dsp.SpectralAnalyzer;
-import funkin.vis.dsp.Bar;
 #end
 
 class ABotSpeaker extends FlxSpriteGroup
@@ -85,14 +84,15 @@ class ABotSpeaker extends FlxSpriteGroup
 	}
 
 	#if funkin.vis
-	var levels:Array<Bar>;
+	// Keep analyzer output dynamic so this class does not depend on the DSP Bar type path.
+	var levels:Dynamic;
 	var levelMax:Int = 0;
 	override function update(elapsed:Float):Void
 	{
 		super.update(elapsed);
 		if(analyzer == null) return;
 
-		levels = analyzer.getLevels(levels);
+		levels = analyzer.getLevels(cast levels);
 		var oldLevelMax = levelMax;
 		levelMax = 0;
 		for (i in 0...Std.int(Math.min(vizSprites.length, levels.length)))

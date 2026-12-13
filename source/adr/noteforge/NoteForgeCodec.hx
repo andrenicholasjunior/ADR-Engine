@@ -38,7 +38,7 @@ class NoteForgeCodec
 		}
 		if(flags & HAS_COUNTS != 0) for (l in 0...b.laneCount) {
 			var lane:BuilderLane = b.lanes[l];
-			for(i in from[l]...to[l]) out.int(lane.counts[i] - 1);
+			for(i in from[l]...to[l]) out.num(lane.counts[i] - 1);
 		}
 		if(flags & HAS_LENS != 0) for (l in 0...b.laneCount) {
 			var lane:BuilderLane = b.lanes[l];
@@ -86,12 +86,12 @@ class NoteForgeCodec
 			}
 			timesUs.push(t);
 		}
-		var counts:Array<Array<Int>> = [];
+		var counts:Array<Array<Float>> = [];
 		if (flags & HAS_COUNTS != 0) for (l in 0...laneCount) {
 			var n:Int = sizes[l];
-			var c:Array<Int> = [];
+			var c:Array<Float> = [];
 			if(n > 0) c[n - 1] = 0;
-			for (i in 0...n) c[i] = r.int() + 1;
+			for (i in 0...n) c[i] = r.num() + 1;
 			counts.push(c);
 		}
 		var lens:Array<Array<Float>> = [];
@@ -109,7 +109,7 @@ class NoteForgeCodec
 		var shown:Float = 0;
 		for (l in 0...laneCount) {
 			var src:Array<Float> = timesUs[l];
-			var cnt:Array<Int> = counts.length > 0 ? counts[l] : null;
+			var cnt:Array<Float> = counts.length > 0 ? counts[l] : null;
 			var ln:Array<Float> = lens.length > 0 ? lens[l] : null;
 			var n:Int = sizes[l];
 			var lane:LaneData = new LaneData();

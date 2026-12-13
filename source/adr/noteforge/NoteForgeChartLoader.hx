@@ -14,7 +14,7 @@ class NoteForgeChartLoader
 	public static function isChart(file:String):Bool
 	{
 		var lower:String = file.toLowerCase();
-		if (!(StringTools.endsWith(lower, '.json') || NoteForgePackedChart.isAdr(lower) || NoteForgeBinZstReader.isBinaryPath(lower))) return false;
+		if (!(StringTools.endsWith(lower, '.json') || NoteForgePackedChart.isAdr(lower) || NoteForgeBinZstReader.isBinaryPath(lower) || NoteForgeADRCBINFReader.isPath(lower))) return false;
 		var base:String = haxe.io.Path.withoutExtension(lower);
 		return !(base == 'events' || StringTools.endsWith(base, '-events') || StringTools.endsWith(base, '-metadata') || base == 'metadata');
 	}
@@ -24,7 +24,7 @@ class NoteForgeChartLoader
 	{
 		var out:Array<String> = [main];
 		// A binary bundle is already a complete chart; do not layer its JSON neighbours.
-		if (NoteForgeBinZstReader.isBinaryPath(main)) return out;
+		if (NoteForgeBinZstReader.isBinaryPath(main) || NoteForgeADRCBINFReader.isPath(main)) return out;
 		#if sys
 		// A split JSON manifest already resolves and streams its numbered parts.
 		// Do not layer those parts again as independent charts.
@@ -87,7 +87,8 @@ class NoteForgeChartLoader
 		var report:Float->Void = p -> progress = p;
 		var r:NoteForgeJsonReader.ChartResult = null;
 		try {
-			if(NoteForgeBinZstReader.isBinaryPath(lower)) r = NoteForgeBinZstReader.load(path, report);
+			if(NoteForgeADRCBINFReader.isPath(lower)) r = NoteForgeADRCBINFReader.load(path, report);
+			else if(NoteForgeBinZstReader.isBinaryPath(lower)) r = NoteForgeBinZstReader.load(path, report);
 			else if(NoteForgePackedChart.isAdr(lower)) r = NoteForgePackedChart.load(path, report);
 			#if sys
 			else if (ChartJsonStream.isSplitChart(NoteForgePackedChart.diskPath(path))) r = readStreamed(path, report);

@@ -1,0 +1,12 @@
+Andres Hud V0.2.1 - Compact Botplay presentation fix
+
+Changes:
+1. The five-panel Botplay strip is centered and capped at 74% of the game width.
+   Panels and labels scale together so large counts remain visible.
+2. Repeated full-total digit popups are suppressed only while Botplay and Andres HUD
+   are both enabled. The live total remains visible in the center panel.
+3. Normal gameplay number popups remain enabled. Other popup types are unchanged.
+
+This package contains the source/ folder only. It was based on the most recent source
+archive available in this conversation; the full assets/mods project was not supplied.
+A full Haxe build and runtime test are still required.

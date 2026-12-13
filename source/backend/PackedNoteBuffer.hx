@@ -32,9 +32,9 @@ class PackedNoteBuffer
 	private var writeChunkIndex:Int = 0;
 	private var writeChunkOffset:Int = 0;
 
-	/** Legacy Int view for older editor/render code. Saturates instead of wrapping. */
+	/** Legacy Int view for older editor/render code. Saturates at Int.MAX_VALUE; never use for exact totals. */
 	public var length(get, never):Int;
-	/** Exact logical count, safe above 2,147,483,647. */
+	/** Exact logical count, safe above 2,147,483,647. Use this for totals and capacity calculations. */
 	public var length64(get, never):Int64;
 	/** True when rows are in nondecreasing timestamp order. */
 	public var timeOrdered(get, never):Bool;

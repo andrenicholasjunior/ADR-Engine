@@ -5,6 +5,7 @@ import backend.StageData;
 import backend.WeekData;
 import backend.Song;
 import backend.ShaderLoader;
+import backend.VisualsRuntime;
 import backend.Rating;
 #if desktop
 import backend.FFMpeg;
@@ -195,7 +196,7 @@ class PlayState extends MusicBeatState
 
 	public var gfSpeed:Int = 1;
 	public var health(default, set):Float = 1;
-	public var combo:Int = 0;
+	public var combo:Float = 0;
 	// Running count used only by the optional combined opponent + player popup.
 	public var popupNoteCount:Float = 0.0;
 	// Optimized hits defer the combined number sprite until chart stats refresh.
@@ -241,22 +242,30 @@ class PlayState extends MusicBeatState
 	public var camOther:FlxCamera;
 	public var cameraSpeed:Float = 1;
 
-	public var songScore:Int = 0;
+	public var songScore:Float = 0;
 	public var opponentScore:Float = 0;
 	public var maxScore:Float = 0;
 	public var playerNoteCount:Float = 0;
 	public var opponentNoteCount:Float = 0;
+	// NoteForge chart-time counters preserve compressed note multiplicities.
+	public var playerChartTotalCount:Float = 0;
+	public var opponentChartTotalCount:Float = 0;
+	private var playerChartPassedCount:Float = 0;
+	private var opponentChartPassedCount:Float = 0;
+	private var chartNPSValue:Float = 0;
+	private var chartMaxNPSValue:Float = 0;
+	private var chartNoteTotalsReady:Bool = false;
 	public var noteNPS:Float = 0;
 	public var noteNPSMax:Float = 0;
 	private var noteCountTimes:Array<Float> = [];
-	public var songHits:Int = 0;
-	public var songMisses:Int = 0;
+	public var songHits:Float = 0.0;
+	public var songMisses:Float = 0.0;
 	public var scoreTxt:FlxText;
 	var timeTxt:FlxText;
 	var scoreTxtTween:FlxTween;
 
-	public static var campaignScore:Int = 0;
-	public static var campaignMisses:Int = 0;
+	public static var campaignScore:Float = 0;
+	public static var campaignMisses:Float = 0.0;
 	public static var seenCutscene:Bool = false;
 	public static var deathCounter:Int = 0;
 
@@ -1297,15 +1306,18 @@ class PlayState extends MusicBeatState
 		updateScoreText();
 	}
 
-	public function setChartNoteStats(playerCount:Float, opponentCount:Float, playerNPS:Float, opponentNPS:Float):Void
+	public function setChartNoteStats(playerCount:Float, opponentCount:Float, playerTotal:Float, opponentTotal:Float, playerNPS:Float, opponentNPS:Float):Void
 	{
-		// Optimized input can register a hit just before the chart-time statistics
-		// pass catches up. Never overwrite that already-recorded head with a stale
-		// lower count, or the next combo-number popup can go backwards / start at 0.
-		playerNoteCount = Math.max(playerNoteCount, playerCount);
-		opponentNoteCount = Math.max(opponentNoteCount, opponentCount);
-		noteNPS = playerNPS + opponentNPS;
-		if(noteNPS > noteNPSMax) noteNPSMax = noteNPS;
+		// These are timestamp-progress counts from NoteForgeStore.passed(). They
+		// count the original chart notes, including packed pattern multiplicities;
+		// they are not the number of rendered sprites or individual input events.
+		playerChartPassedCount = playerCount;
+		opponentChartPassedCount = opponentCount;
+		playerChartTotalCount = playerTotal;
+		opponentChartTotalCount = opponentTotal;
+		chartNPSValue = Math.max(0, playerNPS) + Math.max(0, opponentNPS);
+		if(chartNPSValue > chartMaxNPSValue) chartMaxNPSValue = chartNPSValue;
+		chartNoteTotalsReady = true;
 		updateScoreText();
 	}
 
@@ -1325,34 +1337,41 @@ class PlayState extends MusicBeatState
 		}
 	}
 
-	// Shared total for ScoreTxt and the optional combined combo-number popup.
-	// Keep the rounding identical so both displays always show the same count.
+	// Complete chart total for ScoreTxt only.
 	private inline function getScoreTextTotalNoteCount():Float
 	{
-		var opponent:Float = Math.floor(opponentNoteCount + 0.5);
-		var player:Float = Math.floor(playerNoteCount + 0.5);
+		var opponent:Float = Math.ffloor((noteForge != null && chartNoteTotalsReady ? opponentChartPassedCount : opponentNoteCount) + 0.5);
+		var player:Float = Math.ffloor((noteForge != null && chartNoteTotalsReady ? playerChartPassedCount : playerNoteCount) + 0.5);
 		return opponent + player;
+	}
+
+	// In NoteForge mode, popup and ScoreTxt share the compressed-chart progress.
+	private inline function getLiveTotalNoteCount():Float
+	{
+		return getScoreTextTotalNoteCount();
 	}
 
 	public dynamic function updateScoreText()
 	{
 		if(scoreTxt == null) return;
 		// Keep these as Float: Math.floor() avoids the signed 32-bit limit of Math.round().
-		var opponent:Float = Math.floor(opponentNoteCount + 0.5);
-		var player:Float = Math.floor(playerNoteCount + 0.5);
+		var useChartProgress:Bool = noteForge != null && chartNoteTotalsReady;
+		var opponent:Float = Math.ffloor((useChartProgress ? opponentChartPassedCount : opponentNoteCount) + 0.5);
+		var player:Float = Math.ffloor((useChartProgress ? playerChartPassedCount : playerNoteCount) + 0.5);
 		var total:Float = getScoreTextTotalNoteCount();
-		var nps:Float = Math.floor(noteNPS + 0.5);
-		var maxNPS:Float = Math.floor(noteNPSMax + 0.5);
+		var nps:Float = Math.ffloor((useChartProgress ? chartNPSValue : noteNPS) + 0.5);
+		var maxNPS:Float = Math.ffloor((useChartProgress ? chartMaxNPSValue : noteNPSMax) + 0.5);
 		scoreTxt.text = formatNoteCount(opponent) + ' + ' + formatNoteCount(player)
 			+ ' = ' + formatNoteCount(total) + ' | ' + formatNoteCount(nps) + ' NPS (MAX: ' + formatNoteCount(maxNPS) + ')';
 	}
 
 	public dynamic function fullComboFunction()
 	{
-		var sicks:Int = ratingsData[0].hits;
-		var goods:Int = ratingsData[1].hits;
-		var bads:Int = ratingsData[2].hits;
-		var shits:Int = ratingsData[3].hits;
+		// Rating hit totals are Float-backed so they can exceed signed 32-bit limits.
+		var sicks:Float = ratingsData[0].hits;
+		var goods:Float = ratingsData[1].hits;
+		var bads:Float = ratingsData[2].hits;
+		var shits:Float = ratingsData[3].hits;
 
 		ratingFC = "";
 		if(songMisses == 0)
@@ -2018,6 +2037,7 @@ class PlayState extends MusicBeatState
 		callOnScripts('onUpdate', [elapsed]);
 
 		super.update(elapsed);
+		VisualsRuntime.update(this, Conductor.songPosition / 1000);
 		#if cpp
 		if(ClientPrefs.data.disableGCLag)
 		{
@@ -2218,10 +2238,9 @@ class PlayState extends MusicBeatState
 
 		#if cpp
 		if(noteForge != null && !paused) noteForge.update(elapsed, Conductor.songPosition);
-		else if(noteForge == null && !paused) updateNoteNPS();
-		#else
-		if(!paused) updateNoteNPS();
 		#end
+		// NoteForge supplies multiplicity-aware chart NPS; legacy charts use hit events.
+		if(!paused && noteForge == null) updateNoteNPS();
 
 		if(!ClientPrefs.data.disableScriptVariableSync) setOnScripts('botPlay', cpuControlled);
 		callOnScripts('onUpdatePost', [elapsed]);
@@ -2897,7 +2916,7 @@ class PlayState extends MusicBeatState
 		eventNotes = [];
 	}
 
-	public var totalPlayed:Int = 0;
+	public var totalPlayed:Float = 0.0;
 	public var totalNotesHit:Float = 0.0;
 
 	// Stores Ratings and Combo Sprites in a group
@@ -3054,7 +3073,7 @@ class PlayState extends MusicBeatState
 				if (spr != null) __freePopUpSprite(spr);
 		var uiFolder:String = stageUI != 'normal' ? uiPrefix + 'UI/' : '';
 		var antialias:Bool = stageUI == 'normal' ? ClientPrefs.data.antialiasing : !isPixelStage;
-		var rightEdge:Float = addComboNumberPopup(getScoreTextTotalNoteCount(), FlxG.width * 0.35, uiFolder, antialias);
+		var rightEdge:Float = addComboNumberPopup(getLiveTotalNoteCount(), FlxG.width * 0.35, uiFolder, antialias);
 		// Combo labels created during the same optimized update are positioned after the
 		// final, post-stats digit string instead of the stale pre-stats width.
 		for (comboSpr in pendingCombinedComboSprites)
@@ -3176,7 +3195,7 @@ class PlayState extends MusicBeatState
 		if (wantNumbers && !deferCombinedNumber)
 		{
 			// Combined mode uses the exact total and digit formatting shown by ScoreTxt.
-			var popupCount:Float = ClientPrefs.data.countBothNumbers ? getScoreTextTotalNoteCount() : combo;
+			var popupCount:Float = ClientPrefs.data.countBothNumbers ? getLiveTotalNoteCount() : combo;
 			rightEdge = addComboNumberPopup(popupCount, placement, uiFolder, antialias);
 		}
 
@@ -3485,11 +3504,10 @@ class PlayState extends MusicBeatState
 			doDeathCheck(true);
 		}
 
-		var lastCombo:Int = combo;
+		var lastCombo:Float = combo;
 		combo = 0;
 
-		if(note != null && !note.isSustainNote)
-			recordNoteCount(false);
+		// Missed notes do not advance the successful-hit counter.
 
 		health -= subtract * healthLoss;
 		songScore -= 10;
@@ -3642,7 +3660,7 @@ class PlayState extends MusicBeatState
 
 			if (!note.isSustainNote)
 			{
-				if(combo < 2147483647) combo++;
+				if(combo < 9007199254740991.0) combo++;
 				popUpScore(note);
 			}
 			var gainHealth:Bool = true; // prevent health gain, *if* sustains are treated as a singular note
@@ -3697,6 +3715,7 @@ class PlayState extends MusicBeatState
 	}
 
 	override function destroy() {
+		VisualsRuntime.clear(this);
 		#if desktop
 		stopGameRenderer();
 		#end

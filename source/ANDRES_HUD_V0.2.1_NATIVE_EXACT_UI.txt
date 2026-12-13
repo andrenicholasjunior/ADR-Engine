@@ -1,0 +1,38 @@
+Andres Hud V0.2.1 - Native PlayState integration
+
+Enable
+- Open Options > Visuals > Andres Hud V0.2.1.
+- The native Haxe HUD replaces ScoreTxt visually when enabled.
+- Do not load the old andreshud.lua prototype at the same time. It is only the
+  layout reference; loading it as a gameplay script draws a second independent HUD.
+
+Botplay UI, left to right
+1. Opponent current NPS / opponent peak NPS
+2. Opponent note count
+3. Total opponent + player note count
+4. Player note count
+5. Player peak NPS / player current NPS
+
+Normal-play UI
+- One centered black panel: Score, Misses, and Accuracy.
+
+Visual layout
+- 35 px panels, 8 px gaps, 16 px VCR font, 28 px horizontal text padding.
+- Opponent panels use the active opponent color and a 35% darkened background.
+- Center panel is black with a white border.
+- Player panels use #1A4D66 with #33CCFF borders.
+- Each panel has the 2 px underline and 8 px corner brackets from the Lua prototype.
+- The row is centered and only scales down when it would otherwise exceed the screen width.
+
+Single-source counters
+- PlayState owns playerNoteCount and opponentNoteCount.
+- NoteForge updates those same values through setChartNoteStats().
+- updateScoreText() computes opponent, player, total, and NPS values once.
+- The HUD receives the same preformatted strings produced by PlayState's
+  formatNoteCount() function.
+- ScoreTxt and the combined combo-number popup use the same total from
+  getScoreTextTotalNoteCount().
+- popupNoteCount is only a compatibility alias of that shared total; it is not
+  incremented independently by PlayState or NoteForge.
+
+The native HUD does not maintain its own note counters or NPS windows.

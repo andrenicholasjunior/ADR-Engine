@@ -21,6 +21,10 @@ class NoteForgeBinZstReader
 	static inline var MAX_PATTERN_ROWS:Int = 4096;
 	static inline var BATCHES_PER_ROW:Int = 64;
 	static inline var MAX_LANE_COUNT:Int = 64;
+	/** Hard cap on notes represented by a single compact pattern (per lane). Charts above this are clamped so the engine stays playable. */
+	static inline var MAX_PATTERN_NOTES_PER_LANE:Float = 100000;
+	/** Global soft limit on total notes produced by all patterns + individual notes. Beyond this we stop expanding further patterns. */
+	static inline var MAX_TOTAL_NOTES:Float = 50000000;
 
 	public static inline function isBinaryPath(path:String):Bool
 	{
@@ -119,8 +123,7 @@ class NoteForgeBinZstReader
 		var declaredSections:Int = -1;
 		if (magic == 'FNFEBIN4')
 		{
-			declaredSections = r.i32();
-			if (declaredSections < 0 || declaredSections > MAX_SECTIONS) throw 'Invalid section count in FNFEBIN4';
+			declaredSections = Std.int(r.i64Count(MAX_SECTIONS));
 		}
 
 		var sectionStart:Float = 0;
@@ -153,14 +156,14 @@ class NoteForgeBinZstReader
 
 		if (magic == 'FNFEBIN4')
 		{
-			var patternCount:Int = r.i32();
-			if (patternCount < 0 || patternCount > MAX_PATTERNS) throw 'Invalid compact pattern count in FNFEBIN4';
+			var patternCount:Int = Std.int(r.i64Count(MAX_PATTERNS));
+			var runningNotes:Float = individualNotes; // start from already-loaded individual notes
 			for (p in 0...patternCount)
 			{
-				var section:Int = r.i32();
+				var section:Int = Std.int(r.i64Count(MAX_SECTIONS));
 				var startMs:Float = r.f64();
 				var rowStepMs:Float = r.f64();
-				var rows:Int = r.i32();
+				var rows:Int = Std.int(r.i64Count(MAX_PATTERN_ROWS));
 				var densityText:String = r.string();
 				var strengthRows:Float = r.f64();
 				var notesPerLaneText:String = r.string();
@@ -168,28 +171,60 @@ class NoteForgeBinZstReader
 				var laneTo:Int = r.i32();
 				if (section < 0 || section >= sectionOffsets.length) throw 'Compact pattern references missing section ' + section;
 				if (!Math.isFinite(startMs) || startMs < 0 || !Math.isFinite(rowStepMs) || rowStepMs <= 0) throw 'Invalid compact pattern time range';
-				if (rows < 1 || rows > MAX_PATTERN_ROWS || !Math.isFinite(strengthRows) || strengthRows <= 0 || strengthRows > rows) throw 'Invalid compact pattern row count';
+				if (rows < 1 || rows > MAX_PATTERN_ROWS || !Math.isFinite(strengthRows) || strengthRows <= 0 || strengthRows > rows || Math.ceil(strengthRows) != rows) throw 'Invalid compact pattern row count';
 				if (laneFrom < 0 || laneTo < laneFrom || laneTo >= totalLanes) throw 'Invalid compact pattern lane range';
 				var density:Float = parsePositiveInteger(densityText, 'pattern density');
-				var expectedPerLane:Float = Math.ceil(density * strengthRows);
+				// Rust Editor calculates noteCountPerLane using a decimal factor rounded
+				// to 12 places before applying ceil(). The binary stores strengthRows
+				// as an f64, so recomputing the same boundary with Haxe's raw Float can
+				// differ by one at an exact-integer boundary (e.g. density * 0.1).
+				// With density and row limits checked above, f64 error is far below one
+				// note; permit that single rounding difference but reject larger damage.
+				// The exporter writes noteCountPerLane as the authoritative exact
+				// decimal count. Recomputing density * strengthRows with Float can
+				// disagree at decimal/f64 boundaries, even when the file is valid.
+				// Validate the declared count against the representable row capacity,
+				// then distribute that exact count over the rows below.
 				var declaredPerLane:Float = parsePositiveInteger(notesPerLaneText, 'pattern note count');
-				if (Math.abs(expectedPerLane - declaredPerLane) > 0.5) throw 'Compact pattern note count does not match its density and strength';
+				if (declaredPerLane > density * rows || declaredPerLane <= density * (rows - 1))
+					throw 'Compact pattern note count is outside its density and row range';
 				if (declaredPerLane * (laneTo - laneFrom + 1) > 9007199254740991.0) throw 'Compact pattern total exceeds exact NoteForge count precision';
-				if (density > 2147483647.0) throw 'Compact pattern density exceeds NoteForge batch counter capacity';
+
+				// Clamp absurd pattern densities (e.g. meme/stress charts with trillions of notes)
+				// so the engine remains usable. Original declared value is still validated above.
+				if (declaredPerLane > MAX_PATTERN_NOTES_PER_LANE)
+					declaredPerLane = MAX_PATTERN_NOTES_PER_LANE;
+
+				var laneSpan:Int = laneTo - laneFrom + 1;
+				var patternTotal:Float = declaredPerLane * laneSpan;
+				if (runningNotes + patternTotal > MAX_TOTAL_NOTES) {
+					// Remaining budget; reduce further if needed
+					var remaining:Float = Math.max(0, MAX_TOTAL_NOTES - runningNotes);
+					declaredPerLane = Math.floor(remaining / laneSpan);
+					if (declaredPerLane < 1) continue; // skip this pattern entirely
+					patternTotal = declaredPerLane * laneSpan;
+				}
+				runningNotes += patternTotal;
 
 				var baseTime:Float = sectionOffsets[section] + startMs;
+				var emittedPerLane:Float = 0;
 				for (row in 0...rows)
 				{
 					var fraction:Float = Math.min(1, strengthRows - row);
 					if (fraction <= 0) continue;
-					var rowNotes:Float = Math.ceil(density * fraction);
+					// Derive each row's cumulative target from the (possibly clamped) count.
+					// This guarantees the emitted total equals the effective noteCountPerLane
+					// instead of losing/adding notes through repeated ceil() calls.
+					var cumulativeTarget:Float = Math.ceil(declaredPerLane * Math.min(strengthRows, row + 1) / strengthRows);
+					var rowNotes:Float = cumulativeTarget - emittedPerLane;
+					emittedPerLane = cumulativeTarget;
 					if (rowNotes <= 0) continue;
 					var batches:Int = Std.int(Math.min(BATCHES_PER_ROW, rowNotes));
-					var each:Int = Std.int(Math.floor(rowNotes / batches));
-					var extra:Int = Std.int(rowNotes - each * batches);
+					var each:Float = Math.floor(rowNotes / batches);
+					var extra:Float = rowNotes - each * batches;
 					for (batch in 0...batches)
 					{
-						var batchCount:Int = each + (batch < extra ? 1 : 0);
+						var batchCount:Float = each + (batch < extra ? 1 : 0);
 						var timeMs:Float = baseTime + (row + (batch / batches) * fraction) * rowStepMs;
 						for (lane in laneFrom...(laneTo + 1)) builder.addCount(timeMs, lane, 0, batchCount);
 					}
