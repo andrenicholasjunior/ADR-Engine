@@ -206,7 +206,8 @@ class PackedNoteBuffer
 	 * later optional type-column allocation fails.
 	 */
 	public function appendGeneratedBatch(count:Int, startTime:Float, startLane:Int, timeStep:Float,
-		laneStep:Int, sustain:Float, typeId:Int):Int
+		laneStep:Int, sustain:Float, typeId:Int, lanePattern:Array<Int> = null, patternIndex:Int = 0,
+		timeStepDecay:Float = 1.0):Int
 	{
 		if (count <= 0) return 0;
 		var available:Int64 = MAX_ROWS - _length64;
@@ -240,20 +241,31 @@ class PackedNoteBuffer
 			while (written < chunkEnd)
 			{
 				time += timeStep;
-				lane += laneStep;
 				if (_length64 == Int64.ofInt(0) && written == 0) lastTime = time;
 				else if (time < lastTime) nonDecreasingTime = false;
 				times.push(time);
-				// Psych charts use four opponent lanes followed by four player lanes.
-				// Wrap spam lane steps so generated notes never reference an invalid lane.
-				var wrappedLane:Int = lane % 8;
-				if (wrappedLane < 0) wrappedLane += 8;
-				lanes.push(wrappedLane);
+				if (lanePattern != null && lanePattern.length > 0) {
+					// Pattern lanes are already translated to the clicked side's 0-7 range.
+					if (patternIndex < 0) patternIndex = 0;
+					if (patternIndex >= lanePattern.length) patternIndex %= lanePattern.length;
+					lanes.push(lanePattern[patternIndex]);
+					patternIndex++;
+					if (patternIndex >= lanePattern.length) patternIndex = 0;
+				} else {
+					lane += laneStep;
+					// Psych charts use four opponent lanes followed by four player lanes.
+					// Wrap spam lane steps so generated notes never reference an invalid lane.
+					var wrappedLane:Int = lane % 8;
+					if (wrappedLane < 0) wrappedLane += 8;
+					lanes.push(wrappedLane);
+				}
 				sustains.push(sustain);
 				if (typeColumn != null) typeColumn.push(typeId);
 				lastTime = time;
 				written++;
 				local++;
+				// A value below 1.0 progressively shortens the interval to the next note.
+				if (timeStepDecay > 0 && timeStepDecay < 1.0) timeStep *= timeStepDecay;
 			}
 
 			writeChunkOffset = local;

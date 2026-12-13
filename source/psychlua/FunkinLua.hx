@@ -1819,7 +1819,7 @@ class FunkinLua {
 			runtimeShaders.set(shaderKey, shaderData);
 			return true;
 		}
-		luaTrace('Missing fragment shader $shaderKey.frag!', false, false, FlxColor.RED);
+		luaTrace('Missing fragment shader $shaderKey.frag! Searched: ' + ShaderLoader.lastSearchPaths.join(', '), false, false, FlxColor.RED);
 		#else
 		luaTrace("This platform doesn't support Runtime Shaders!", false, false, FlxColor.RED);
 		#end

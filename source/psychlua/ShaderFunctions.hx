@@ -29,7 +29,7 @@ class ShaderFunctions
 			var shaderKey:String = ShaderLoader.normalizeName(shader);
 			if(!funk.runtimeShaders.exists(shaderKey) && !funk.initLuaShader(shaderKey))
 			{
-				FunkinLua.luaTrace('setSpriteShader: Fragment shader $shaderKey.frag is missing!', false, false, FlxColor.RED);
+				FunkinLua.luaTrace('setSpriteShader: Fragment shader $shaderKey.frag is missing! Searched: ' + ShaderLoader.lastSearchPaths.join(', '), false, false, FlxColor.RED);
 				return false;
 			}
 

@@ -35,6 +35,9 @@ class VisualsEditorSubState extends MusicBeatSubstate
 {
     static final SHADERS:Array<{id:String, label:String}> = [
         {id: 'mirrorgrid', label: 'Mirror Tile Grid'},
+        {id: 'mirror_zoom_in', label: 'Mirror Tile Zoom In'},
+        {id: 'mirror_zoom_out', label: 'Mirror Tile Zoom Out'},
+        {id: 'mirror_tile_sequence', label: 'Mirror Tile Zoom Sequence'},
         {id: 'chromatic', label: 'Chromatic RGB'},
         {id: 'rain', label: 'Raindrops Lens'},
         {id: 'shake', label: 'Shake / Zoom Bump'},
@@ -51,7 +54,12 @@ class VisualsEditorSubState extends MusicBeatSubstate
         {id: 'hue', label: 'Hue Rainbow Shift'},
         {id: 'grey', label: 'Greyscale / Noir'},
         {id: 'invert', label: 'Invert / Flash'},
-        {id: 'universe_within', label: 'The Universe Within'}
+        {id: 'universe_within', label: 'The Universe Within'},
+        // Visual custom events converted into native Visuals Editor effects.
+        {id: 'blackout_silhouette', label: 'Blackout Silhouette'},
+        {id: 'mirror_kaleidoscope', label: 'Mirror In (Mirror Kaleidoscope)'},
+        {id: 'reverse_mirror_kaleidoscope', label: 'Mirror Out (Reverse Mirror)'},
+        {id: 'screen_mirror_kaleidoscope', label: 'Screen Mirror Kaleidoscope'}
     ];
 
     var playState:PlayState;
@@ -87,6 +95,8 @@ class VisualsEditorSubState extends MusicBeatSubstate
     var clipStartStepper:PsychUINumericStepper;
     var clipDurationEditStepper:PsychUINumericStepper;
     var clipEnabledCheck:PsychUICheckBox;
+    var clipCameraZoomDrop:PsychUIDropDownMenu;
+    var clipCameraZoomSlider:PsychUISlider;
     var clipInspectorHint:FlxText;
     var clipInspectorUpdating:Bool = false;
     var effectQuickButtons:Array<PsychUIButton> = [];
@@ -163,6 +173,7 @@ class VisualsEditorSubState extends MusicBeatSubstate
     var timelineHitArea:FlxSprite;
     var timelinePlayhead:FlxSprite;
     var timelineClipSprites:Array<FlxSprite> = [];
+    var timelineResizeHandles:Array<FlxSprite> = [];
     var runtimeInstalled:Bool = false;
 
     public function new(?playState:PlayState, standalone:Bool = false, ?pauseMenuMusic:FlxSound, ?pauseSubState:PauseSubState)
@@ -321,7 +332,7 @@ class VisualsEditorSubState extends MusicBeatSubstate
     {
         // The shader browser stays in the left inspector. Timeline is a permanent
         // bottom workspace, not a hidden second tab.
-        var boxHeight:Int = Std.int(Math.max(290, FlxG.height - 330));
+        var boxHeight:Int = Std.int(Math.max(290, FlxG.height - 360));
         shaderBox = new PsychUIBox(10, 70, 292, boxHeight, ['Shaders', 'FX Library']);
         shaderBox.canMove = false;
         shaderBox.canMinimize = false;
@@ -368,7 +379,15 @@ class VisualsEditorSubState extends MusicBeatSubstate
 
         var addClipButton = new PsychUIButton(15, 212, 'Add FX Clip', function() addEffectClip(), 112, 24);
         shaderTab.add(addClipButton);
-        var previewButton = new PsychUIButton(137, 212, 'Preview Now', function() applyShaderPreview(true), 112, 24);
+        var previewButton = new PsychUIButton(137, 212, 'Preview Now', function()
+        {
+            if (selectedShader == 'blackout_silhouette')
+                setStatus('Blackout Silhouette is timeline-driven. Add it from FX Library to schedule it.');
+            else if (isLuaMirrorEffect(selectedShader))
+                setStatus('Lua mirror events are timeline-driven. Add them from FX Library to FX 2, then play or scrub the timeline.');
+            else
+                applyShaderPreview(true);
+        }, 112, 24);
         shaderTab.add(previewButton);
 
         var note = new FlxText(15, 247, 250, 'Choose an effect, then add it to the\ntimeline below. Clips are song-synced.', 10);
@@ -408,7 +427,10 @@ class VisualsEditorSubState extends MusicBeatSubstate
     {
         return switch (id)
         {
-            case 'mirrorgrid': 'Mirror Grid';
+            case 'mirrorgrid': 'Tile Grid';
+            case 'mirror_zoom_in': 'Mirror Zoom In';
+            case 'mirror_zoom_out': 'Mirror Zoom Out';
+            case 'mirror_tile_sequence': 'Tile Sequence';
             case 'chromatic': 'Chromatic RGB';
             case 'rain': 'Rain Drops';
             case 'shake': 'Shake / Zoom';
@@ -426,13 +448,17 @@ class VisualsEditorSubState extends MusicBeatSubstate
             case 'grey': 'Greyscale';
             case 'invert': 'Invert';
             case 'universe_within': 'Universe Within';
+            case 'blackout_silhouette': 'Blackout Silhouette';
+            case 'mirror_kaleidoscope': 'Mirror In';
+            case 'reverse_mirror_kaleidoscope': 'Mirror Out';
+            case 'screen_mirror_kaleidoscope': 'Screen Mirror';
             default: labelForShader(id);
         }
     }
 
     function buildPropertyPanel():Void
     {
-        propertyBox = new PsychUIBox(FlxG.width - 310, 70, 300, Std.int(Math.max(290, FlxG.height - 330)), ['Camera', 'HUD', 'Clip FX']);
+        propertyBox = new PsychUIBox(FlxG.width - 310, 70, 300, Std.int(Math.max(290, FlxG.height - 360)), ['Camera', 'HUD', 'Clip FX']);
         propertyBox.canMove = false;
         propertyBox.canMinimize = false;
         add(propertyBox);
@@ -508,7 +534,18 @@ class VisualsEditorSubState extends MusicBeatSubstate
         clipShaderDrop = new PsychUIDropDownMenu(15, 49, shaderLabels, function(index:Int, label:String)
         {
             if (clipInspectorUpdating || !hasSelectedClip() || index < 0 || index >= SHADERS.length) return;
-            Reflect.setField(clips[selectedClipIndex], 'shader', SHADERS[index].id);
+            var clip:Dynamic = clips[selectedClipIndex];
+            var newEffect:String = SHADERS[index].id;
+            Reflect.setField(clip, 'shader', newEffect);
+            if (isLuaMirrorEffect(newEffect))
+            {
+                Reflect.setField(clip, 'track', 'FX 2');
+                Reflect.setField(clip, 'target', targetForLuaMirror(newEffect));
+                if (Reflect.field(clip, 'mirrorTargetZoom') == null)
+                    Reflect.setField(clip, 'mirrorTargetZoom', 2.0);
+                selectedTrack = 'FX 2';
+                if (timelineTrackDrop != null) timelineTrackDrop.selectedLabel = 'FX 2';
+            }
             syncSelectedClip();
         }, 250);
         clipTab.add(clipShaderDrop);
@@ -518,7 +555,8 @@ class VisualsEditorSubState extends MusicBeatSubstate
         clipTargetDrop = new PsychUIDropDownMenu(15, 93, ['Game Camera', 'HUD Camera', 'Both Cameras'], function(index:Int, label:String)
         {
             if (clipInspectorUpdating || !hasSelectedClip()) return;
-            Reflect.setField(clips[selectedClipIndex], 'target', label);
+            var effectName:String = Std.string(Reflect.field(clips[selectedClipIndex], 'shader'));
+            Reflect.setField(clips[selectedClipIndex], 'target', isLuaMirrorEffect(effectName) ? targetForLuaMirror(effectName) : label);
             syncSelectedClip();
         }, 250);
         clipTab.add(clipTargetDrop);
@@ -526,9 +564,16 @@ class VisualsEditorSubState extends MusicBeatSubstate
         clipIntensitySlider = new PsychUISlider(15, 132, function(value:Float)
         {
             if (clipInspectorUpdating || !hasSelectedClip()) return;
-            Reflect.setField(clips[selectedClipIndex], 'intensity', value);
+            var clip:Dynamic = clips[selectedClipIndex];
+            var effectName:String = Std.string(Reflect.field(clip, 'shader'));
+            if (effectName == 'mirror_kaleidoscope' || effectName == 'reverse_mirror_kaleidoscope')
+                return; // The two transitions intentionally keep the Lua event's fixed values.
+            if (effectName == 'screen_mirror_kaleidoscope')
+                Reflect.setField(clip, 'mirrorTargetZoom', 1 + value * 2);
+            else
+                Reflect.setField(clip, 'intensity', value);
             syncSelectedClip();
-        }, 0.65, 0, 1, 245);
+        }, 0.5, 0, 1, 245);
         clipIntensitySlider.label = 'Clip Intensity';
         clipTab.add(clipIntensitySlider);
 
@@ -554,7 +599,26 @@ class VisualsEditorSubState extends MusicBeatSubstate
         };
         clipTab.add(clipDurationEditStepper);
 
-        clipEnabledCheck = new PsychUICheckBox(15, 238, 'Enable this timeline clip', 190);
+        var cameraZoomLabel = new FlxText(15, 252, 250, 'Camera Zoom Animation', 9);
+        clipTab.add(cameraZoomLabel);
+        clipCameraZoomDrop = new PsychUIDropDownMenu(15, 268, ['Off', 'Zoom In', 'Zoom Out', 'Zoom In + Out', 'Zoom Out + In'], function(index:Int, label:String)
+        {
+            if (clipInspectorUpdating || !hasSelectedClip()) return;
+            Reflect.setField(clips[selectedClipIndex], 'cameraZoomMode', label);
+            syncSelectedClip();
+        }, 250);
+        clipTab.add(clipCameraZoomDrop);
+
+        clipCameraZoomSlider = new PsychUISlider(15, 307, function(value:Float)
+        {
+            if (clipInspectorUpdating || !hasSelectedClip()) return;
+            Reflect.setField(clips[selectedClipIndex], 'cameraZoomAmount', value);
+            syncSelectedClip();
+        }, 0.15, 0, 0.75, 245);
+        clipCameraZoomSlider.label = 'Camera Zoom Amount';
+        clipTab.add(clipCameraZoomSlider);
+
+        clipEnabledCheck = new PsychUICheckBox(15, 354, 'Enable this timeline clip', 190);
         clipEnabledCheck.checked = true;
         clipEnabledCheck.onClick = function()
         {
@@ -567,8 +631,8 @@ class VisualsEditorSubState extends MusicBeatSubstate
 
     function buildTimelinePanel():Void
     {
-        timelinePanelY = FlxG.height - 238;
-        var panelHeight:Int = 184;
+        timelinePanelY = FlxG.height - 280;
+        var panelHeight:Int = 230;
         timelinePanelBg = new FlxSprite(10, timelinePanelY).makeGraphic(1, 1, 0xEE11141B);
         timelinePanelBg.setGraphicSize(FlxG.width - 20, panelHeight);
         timelinePanelBg.updateHitbox();
@@ -599,7 +663,7 @@ class VisualsEditorSubState extends MusicBeatSubstate
 
         var trackLabel = new FlxText(405, timelinePanelY + 31, 40, 'Track', 9);
         add(trackLabel);
-        timelineTrackDrop = new PsychUIDropDownMenu(445, timelinePanelY + 27, ['FX 1', 'FX 2'], function(index:Int, label:String)
+        timelineTrackDrop = new PsychUIDropDownMenu(445, timelinePanelY + 27, ['FX 1', 'FX 2', 'FX 3'], function(index:Int, label:String)
         {
             selectedTrack = label;
         }, 90);
@@ -639,8 +703,8 @@ class VisualsEditorSubState extends MusicBeatSubstate
 
         timelineTrackStart = 84;
         timelineTrackWidth = Math.max(200, FlxG.width - 112);
-        timelineLaneY = [timelinePanelY + 92, timelinePanelY + 116, timelinePanelY + 140];
-        clipListText = new FlxText(20, timelinePanelY + 164, FlxG.width - 40, 'SONG TRACK  |  FX 1  |  FX 2', 8);
+        timelineLaneY = [timelinePanelY + 88, timelinePanelY + 112, timelinePanelY + 136, timelinePanelY + 160];
+        clipListText = new FlxText(20, timelinePanelY + 184, FlxG.width - 40, 'SONG TRACK  |  FX 1  |  FX 2  |  FX 3', 8);
         clipListText.setFormat(null, 8, FlxColor.fromRGB(190, 195, 210), LEFT);
         add(clipListText);
         refreshTimelineVisuals();
@@ -658,8 +722,7 @@ class VisualsEditorSubState extends MusicBeatSubstate
                 pauseSongPreview();
                 applyCameraPreview();
                 var runtimeClips:Array<Dynamic> = clips.copy();
-                if (runtimeClips.length == 0 && shaderEnabled)
-                    runtimeClips.push({shader: selectedShader, target: selectedTarget, start: 0, duration: 2147483, intensity: shaderIntensity, track: 'FX 1'});
+                appendPersistentPreviewClip(runtimeClips);
                 VisualsRuntime.install(playState, runtimeClips, originalGameFilters, originalHudFilters);
                 runtimeInstalled = true;
                 keepChanges = true;
@@ -684,33 +747,129 @@ class VisualsEditorSubState extends MusicBeatSubstate
         return SHADERS[0].label;
     }
 
+    function isLuaMirrorEffect(id:String):Bool
+    {
+        return id == 'mirror_kaleidoscope'
+            || id == 'reverse_mirror_kaleidoscope'
+            || id == 'screen_mirror_kaleidoscope';
+    }
+
+    function targetForLuaMirror(id:String):String
+    {
+        return id == 'screen_mirror_kaleidoscope' ? 'Both Cameras' : 'Game Camera';
+    }
+
+    /** Keep converted Lua events on FX2 regardless of the selected track or legacy AVP data. */
+    function normalizeLuaMirrorClip(clip:Dynamic):Void
+    {
+        if (clip == null) return;
+        var effectName:String = Std.string(Reflect.field(clip, 'shader'));
+        if (!isLuaMirrorEffect(effectName)) return;
+
+        Reflect.setField(clip, 'track', 'FX 2');
+        Reflect.setField(clip, 'target', targetForLuaMirror(effectName));
+        if (Reflect.field(clip, 'enabled') == null)
+            Reflect.setField(clip, 'enabled', true);
+        if (Reflect.field(clip, 'intensity') == null)
+            Reflect.setField(clip, 'intensity', 1.0);
+        var targetZoom:Float = numberOr(Reflect.field(clip, 'mirrorTargetZoom'), 2.0);
+        Reflect.setField(clip, 'mirrorTargetZoom', Math.max(1.0, Math.min(3.0, targetZoom)));
+        var duration:Float = numberOr(Reflect.field(clip, 'duration'), 0);
+        if (duration <= 0)
+            Reflect.setField(clip, 'duration', 2.0);
+    }
+
+    function normalizeLuaMirrorClips():Void
+    {
+        if (clips == null) return;
+        for (clip in clips)
+            normalizeLuaMirrorClip(clip);
+    }
+
     function selectShader(id:String):Void
     {
         selectedShader = id;
+        // Mirror transitions use the original Lua defaults. Screen Mirror's
+        // timeline clip represents both Lua tween legs (1s in + 1s out).
+        if (id == 'mirror_kaleidoscope' || id == 'reverse_mirror_kaleidoscope')
+        {
+            if (clipDurationStepper != null) clipDurationStepper.value = 2.0;
+        }
+        else if (id == 'screen_mirror_kaleidoscope')
+        {
+            if (clipDurationStepper != null) clipDurationStepper.value = 2.0;
+        }
+        else if (id == 'mirror_tile_sequence' && clipDurationStepper != null)
+            clipDurationStepper.value = 2.5;
+
+        if (isLuaMirrorEffect(id))
+        {
+            selectedTrack = 'FX 2';
+            selectedTarget = targetForLuaMirror(id);
+            if (timelineTrackDrop != null) timelineTrackDrop.selectedLabel = 'FX 2';
+            if (targetDrop != null) targetDrop.selectedLabel = selectedTarget;
+        }
         if (shaderDrop != null) shaderDrop.selectedLabel = labelForShader(id);
+        if (!hasSelectedClip()) updateClipInspector();
+        if (id == 'blackout_silhouette')
+        {
+            currentShader = null;
+            if (previewCard != null) previewCard.shader = null;
+            setStatus('Blackout Silhouette is ready. Add it from FX Library to schedule the character treatment.');
+            return;
+        }
+        if (isLuaMirrorEffect(id))
+        {
+            // These are timed event transitions, not a looping preview shader.
+            // The real effect is evaluated by VisualsRuntime from its FX2 clip.
+            currentShader = null;
+            if (previewCard != null) previewCard.shader = null;
+            setStatus('${labelForShader(id)} is ready on FX 2. Add it from FX Library to preview the actual Lua event behavior.');
+            return;
+        }
+
         currentShader = getShader(id);
         if (currentShader == null)
         {
-            setStatus('Could not load shader: $id.frag. Check the shader file and GLSL support.', true);
+            var asset:String = shaderAssetForEffect(id);
+            setStatus('Could not load shader: $asset.frag. Check the shader file and GLSL support.', true);
             return;
         }
-        applyShaderPreview(true);
+        // Selecting an effect must not apply it directly to the live song.
+        // Live gameplay effects are controlled by timeline clips; Preview Now
+        // remains the explicit one-shot preview command.
+        if (playState == null)
+            applyShaderPreview(true);
+        else
+            setStatus('Selected ${labelForShader(id)}. Add it to the timeline to schedule it.');
+    }
+
+    function shaderAssetForEffect(id:String):String
+    {
+        return switch (id)
+        {
+            case 'mirror_kaleidoscope', 'reverse_mirror_kaleidoscope', 'screen_mirror_kaleidoscope': 'mirror_kaleidoscope';
+            default: id;
+        };
     }
 
     function getShader(id:String):ErrorHandledRuntimeShader
     {
+        if (id == 'blackout_silhouette') return null;
         if (!ClientPrefs.data.shaders)
         {
             setStatus('Runtime shaders are disabled in Options. Enable Shaders to preview effects.', true);
             return null;
         }
         if (shaderCache.exists(id)) return shaderCache.get(id);
-        var data = ShaderLoader.load('visuals/' + id);
+        var asset:String = shaderAssetForEffect(id);
+        if (shaderCache.exists(asset)) return shaderCache.get(asset);
+        var data = ShaderLoader.load('visuals/' + asset);
         if (data == null || data.length < 1 || data[0] == null || data[0].length == 0)
             return null;
 
-        var shader = new ErrorHandledRuntimeShader('visuals/$id', data[0], data.length > 1 ? data[1] : null);
-        shaderCache.set(id, shader);
+        var shader = new ErrorHandledRuntimeShader('visuals/$asset', data[0], data.length > 1 ? data[1] : null);
+        shaderCache.set(asset, shader);
         return shader;
     }
 
@@ -721,6 +880,43 @@ class VisualsEditorSubState extends MusicBeatSubstate
         currentShader.setFloat('uTime', time);
         currentShader.setFloat('uIntensity', shaderIntensity);
         currentShader.setFloat('uBass', 0);
+        // Preview mirrors the Lua transitions. Timeline playback uses the clip's
+        // local time and the same uniforms in VisualsRuntime.
+        var previewCycle:Float = 2.0;
+        var progress:Float = time / previewCycle;
+        progress -= Math.floor(progress);
+        if (selectedShader == 'mirror_zoom_in' || selectedShader == 'mirror_zoom_out' || selectedShader == 'mirror_tile_sequence')
+            currentShader.setFloat('uProgress', progress);
+        if (selectedShader == 'mirror_kaleidoscope' || selectedShader == 'reverse_mirror_kaleidoscope' || selectedShader == 'screen_mirror_kaleidoscope')
+        {
+            var zoom:Float = 1;
+            var angle:Float = 0;
+            if (selectedShader == 'mirror_kaleidoscope' || selectedShader == 'reverse_mirror_kaleidoscope')
+            {
+                var eased:Float = progress * progress * (3 - 2 * progress);
+                if (selectedShader == 'mirror_kaleidoscope')
+                {
+                    zoom = 1 + eased;
+                    angle = -15 * eased;
+                }
+                else
+                {
+                    zoom = 2 - eased;
+                    angle = -15 * (1 - eased);
+                }
+            }
+            else
+            {
+                var targetZoom:Float = 2.0;
+                if (hasSelectedClip() && Std.string(Reflect.field(clips[selectedClipIndex], 'shader')) == 'screen_mirror_kaleidoscope')
+                    targetZoom = numberOr(Reflect.field(clips[selectedClipIndex], 'mirrorTargetZoom'), 2.0);
+                var halfProgress:Float = progress < 0.5 ? progress * 2 : (progress - 0.5) * 2;
+                var easeOut:Float = 1 - Math.pow(1 - halfProgress, 3);
+                zoom = progress < 0.5 ? 1 + (targetZoom - 1) * easeOut : targetZoom + (1 - targetZoom) * easeOut;
+            }
+            currentShader.setFloat('zoom', zoom);
+            currentShader.setFloat('angle', angle);
+        }
     }
 
     function applyShaderPreview(force:Bool = false):Void
@@ -747,8 +943,11 @@ class VisualsEditorSubState extends MusicBeatSubstate
                 case 'HUD Camera':
                     if (playState.camHUD != null) playState.camHUD.setFilters(originalHudFilters.concat([filter]));
                 case 'Both Cameras':
-                    if (playState.camGame != null) playState.camGame.setFilters(originalGameFilters.concat([filter]));
-                    if (playState.camHUD != null) playState.camHUD.setFilters(originalHudFilters.concat([filter]));
+                    // OpenFL needs an independent filter wrapper for each
+                    // camera render pass; sharing one wrapper can skip the
+                    // world camera (and therefore the player/opponent).
+                    if (playState.camGame != null) playState.camGame.setFilters(originalGameFilters.concat([new ShaderFilter(currentShader)]));
+                    if (playState.camHUD != null) playState.camHUD.setFilters(originalHudFilters.concat([new ShaderFilter(currentShader)]));
                 default:
                     if (playState.camGame != null) playState.camGame.setFilters(originalGameFilters.concat([filter]));
             }
@@ -776,6 +975,10 @@ class VisualsEditorSubState extends MusicBeatSubstate
         }
         if (playState.camFollow != null)
             playState.camFollow.setPosition(originalFollowX + cameraOffsetX, originalFollowY + cameraOffsetY);
+        // Camera sliders establish a new base zoom. Reapply any active timeline
+        // animation from that base rather than carrying an old offset forward.
+        if (runtimeInstalled)
+            VisualsRuntime.rebaseCameraZoom(playState, Math.max(0, Conductor.songPosition / 1000));
     }
 
     function resetCameraControls():Void
@@ -824,24 +1027,56 @@ class VisualsEditorSubState extends MusicBeatSubstate
             playState.camFollow.setPosition(originalFollowX, originalFollowY);
     }
 
+    function defaultCameraZoomMode(shaderId:String):String
+    {
+        return switch (shaderId)
+        {
+            case 'mirror_zoom_in': 'Zoom In';
+            case 'mirror_zoom_out': 'Zoom Out';
+            case 'mirrorgrid', 'mirror_tile_sequence': 'Zoom In + Out';
+            default: 'Off';
+        };
+    }
+
     function addEffectClip():Void
     {
         var start:Float = playState != null ? Math.max(0, Conductor.songPosition / 1000) : previewElapsed;
         var duration:Float = clipDurationStepper != null ? clipDurationStepper.value : 4;
+        var mirrorEvent:Bool = isLuaMirrorEffect(selectedShader);
+        var clipTrack:String = mirrorEvent ? 'FX 2' : selectedTrack;
+        var clipTarget:String = mirrorEvent ? targetForLuaMirror(selectedShader) : selectedTarget;
+        if (mirrorEvent)
+        {
+            selectedTrack = 'FX 2';
+            if (timelineTrackDrop != null) timelineTrackDrop.selectedLabel = 'FX 2';
+        }
         clips.push({
             shader: selectedShader,
-            target: selectedTarget,
+            target: clipTarget,
             start: start,
             duration: Math.max(0.1, duration),
-            intensity: shaderIntensity,
-            track: selectedTrack,
-            enabled: true
+            intensity: mirrorEvent ? 1.0 : shaderIntensity,
+            mirrorTargetZoom: 2.0,
+            track: clipTrack,
+            enabled: true,
+            // Mirror Tile Grid gets a camera zoom pulse by default. The selected
+            // clip can switch to Zoom In, Zoom Out, reverse pulse, or Off.
+            cameraZoomMode: defaultCameraZoomMode(selectedShader),
+            cameraZoomAmount: 0.15
         });
+        normalizeLuaMirrorClip(clips[clips.length - 1]);
         selectedClipIndex = clips.length - 1;
         refreshClipList();
         updateClipInspector();
         syncRuntimeTimeline();
-        setStatus('Added ${labelForShader(selectedShader)} to $selectedTrack at ${formatTime(start)} for ${duration} seconds.');
+        if (selectedShader == 'screen_mirror_kaleidoscope')
+            setStatus('Added Screen Mirror to FX 2. The ${duration}s clip includes both zoom legs and ends at the normal 1x frame.');
+        else if (selectedShader == 'mirror_kaleidoscope')
+            setStatus('Added Mirror In to FX 2. It fades to black and holds until a Mirror Out clip runs.');
+        else if (selectedShader == 'reverse_mirror_kaleidoscope')
+            setStatus('Added Mirror Out to FX 2. It restores the normal frame and clears the black cover.');
+        else
+            setStatus('Added ${labelForShader(selectedShader)} to $selectedTrack at ${formatTime(start)} for ${duration} seconds.');
     }
 
     function hasSelectedClip():Bool
@@ -857,11 +1092,16 @@ class VisualsEditorSubState extends MusicBeatSubstate
         {
             clipInspectorHint.text = 'Select an FX clip on the timeline to edit it.';
             clipShaderDrop.selectedLabel = labelForShader(selectedShader);
-            clipTargetDrop.selectedLabel = selectedTarget;
-            clipIntensitySlider.value = shaderIntensity;
+            clipTargetDrop.selectedLabel = isLuaMirrorEffect(selectedShader) ? targetForLuaMirror(selectedShader) : selectedTarget;
+            clipIntensitySlider.label = selectedShader == 'screen_mirror_kaleidoscope' ? 'Target Zoom (1x to 3x)' :
+                ((selectedShader == 'mirror_kaleidoscope' || selectedShader == 'reverse_mirror_kaleidoscope') ? 'Lua Transition (fixed)' : 'Clip Intensity');
+            clipIntensitySlider.value = selectedShader == 'screen_mirror_kaleidoscope' ? 0.5 :
+                ((selectedShader == 'mirror_kaleidoscope' || selectedShader == 'reverse_mirror_kaleidoscope') ? 1 : shaderIntensity);
             clipStartStepper.value = 0;
             clipDurationEditStepper.value = clipDurationStepper != null ? clipDurationStepper.value : 4;
             clipEnabledCheck.checked = false;
+            clipCameraZoomDrop.selectedLabel = 'Off';
+            clipCameraZoomSlider.value = 0.15;
         }
         else
         {
@@ -869,13 +1109,31 @@ class VisualsEditorSubState extends MusicBeatSubstate
             var shaderName:String = Std.string(Reflect.field(clip, 'shader'));
             var targetName:String = Std.string(Reflect.field(clip, 'target'));
             var enabled:Dynamic = Reflect.field(clip, 'enabled');
-            clipInspectorHint.text = 'Editing clip ${selectedClipIndex + 1}: ${labelForShader(shaderName)}';
+            clipInspectorHint.text = switch (shaderName)
+            {
+                case 'mirror_kaleidoscope': 'Mirror In • FX2 • fades to black and holds.';
+                case 'reverse_mirror_kaleidoscope': 'Mirror Out • FX2 • fades back to the normal frame.';
+                case 'screen_mirror_kaleidoscope': 'Screen Mirror • FX2 • Game + HUD; zooms in, then restores 1x.';
+                default: 'Editing clip ${selectedClipIndex + 1}: ${labelForShader(shaderName)}';
+            };
             clipShaderDrop.selectedLabel = labelForShader(shaderName);
-            clipTargetDrop.selectedLabel = targetName == 'null' ? 'Game Camera' : targetName;
-            clipIntensitySlider.value = numberOr(Reflect.field(clip, 'intensity'), 1);
+            clipTargetDrop.selectedLabel = isLuaMirrorEffect(shaderName) ? targetForLuaMirror(shaderName) : (targetName == 'null' ? 'Game Camera' : targetName);
+            if (shaderName == 'screen_mirror_kaleidoscope')
+            {
+                clipIntensitySlider.label = 'Target Zoom (1x to 3x)';
+                clipIntensitySlider.value = Math.max(0, Math.min(1, (numberOr(Reflect.field(clip, 'mirrorTargetZoom'), 2) - 1) / 2));
+            }
+            else
+            {
+                clipIntensitySlider.label = (shaderName == 'mirror_kaleidoscope' || shaderName == 'reverse_mirror_kaleidoscope') ? 'Lua Transition (fixed)' : 'Clip Intensity';
+                clipIntensitySlider.value = numberOr(Reflect.field(clip, 'intensity'), 1);
+            }
             clipStartStepper.value = numberOr(Reflect.field(clip, 'start'), 0);
             clipDurationEditStepper.value = numberOr(Reflect.field(clip, 'duration'), 4);
             clipEnabledCheck.checked = enabled == null ? true : enabled == true;
+            var zoomMode:String = Std.string(Reflect.field(clip, 'cameraZoomMode'));
+            clipCameraZoomDrop.selectedLabel = zoomMode == 'null' ? 'Off' : zoomMode;
+            clipCameraZoomSlider.value = numberOr(Reflect.field(clip, 'cameraZoomAmount'), 0.15);
         }
         clipInspectorUpdating = false;
     }
@@ -884,8 +1142,11 @@ class VisualsEditorSubState extends MusicBeatSubstate
     {
         if (!hasSelectedClip()) return;
         var clip:Dynamic = clips[selectedClipIndex];
+        normalizeLuaMirrorClip(clip);
         selectedShader = Std.string(Reflect.field(clip, 'shader'));
         selectedTarget = Std.string(Reflect.field(clip, 'target'));
+        selectedTrack = Std.string(Reflect.field(clip, 'track'));
+        if (timelineTrackDrop != null) timelineTrackDrop.selectedLabel = selectedTrack;
         shaderIntensity = numberOr(Reflect.field(clip, 'intensity'), shaderIntensity);
         if (shaderDrop != null) shaderDrop.selectedLabel = labelForShader(selectedShader);
         if (targetDrop != null) targetDrop.selectedLabel = selectedTarget;
@@ -898,6 +1159,7 @@ class VisualsEditorSubState extends MusicBeatSubstate
 
     function refreshClipList():Void
     {
+        normalizeLuaMirrorClips();
         if (clipListText != null)
         {
             if (clips.length == 0)
@@ -909,7 +1171,8 @@ class VisualsEditorSubState extends MusicBeatSubstate
                 for (i in first...clips.length)
                 {
                     var clip:Dynamic = clips[i];
-                    var lane:String = Reflect.field(clip, 'track') == 'FX 2' ? 'FX2' : 'FX1';
+                    var lane:String = Std.string(Reflect.field(clip, 'track')).replace(' ', '');
+                    if (lane != 'FX2' && lane != 'FX3') lane = 'FX1';
                     var prefix:String = i == selectedClipIndex ? '> ' : '  ';
                     lines.push('$prefix${i + 1}. [$lane] ${labelForShader(Std.string(Reflect.field(clip, 'shader')))}  ${formatTime(numberOr(Reflect.field(clip, 'start'), 0))}');
                 }
@@ -928,7 +1191,8 @@ class VisualsEditorSubState extends MusicBeatSubstate
 
     function refreshTimelineVisuals():Void
     {
-        if (timelineVisuals == null || timelineLaneY == null || timelineLaneY.length < 3) return;
+        normalizeLuaMirrorClips();
+        if (timelineVisuals == null || timelineLaneY == null || timelineLaneY.length < 4) return;
         for (sprite in timelineVisuals)
         {
             remove(sprite, true);
@@ -936,6 +1200,7 @@ class VisualsEditorSubState extends MusicBeatSubstate
         }
         timelineVisuals = [];
         timelineClipSprites = [];
+        timelineResizeHandles = [];
 
         var duration:Float = Math.max(1, songDurationSeconds);
         var ruler = new FlxSprite(timelineTrackStart, timelinePanelY + 78).makeGraphic(1, 1, 0xFF586174);
@@ -949,7 +1214,7 @@ class VisualsEditorSubState extends MusicBeatSubstate
             var ratio:Float = tick / 4;
             var tickX:Float = timelineTrackStart + timelineTrackWidth * ratio;
             var tickLine = new FlxSprite(tickX, timelinePanelY + 77).makeGraphic(1, 1, 0xFF586174);
-            tickLine.setGraphicSize(1, 78);
+            tickLine.setGraphicSize(1, Std.int(timelineLaneY[3] + 17 - (timelinePanelY + 77)));
             tickLine.updateHitbox();
             addTimelineVisual(tickLine);
             var tickText = new FlxText(tickX + 2, timelinePanelY + 65, 48, formatTime(duration * ratio), 7);
@@ -970,9 +1235,9 @@ class VisualsEditorSubState extends MusicBeatSubstate
         songNameText.setFormat(null, 8, FlxColor.WHITE, LEFT);
         addTimelineVisual(songNameText);
 
-        var laneNames:Array<String> = ['SONG', 'FX 1', 'FX 2'];
-        var laneColors:Array<FlxColor> = [0xFF287C99, 0xFF6F4DB0, 0xFF8C5CB7];
-        for (row in 0...3)
+        var laneNames:Array<String> = ['SONG', 'FX 1', 'FX 2', 'FX 3'];
+        var laneColors:Array<FlxColor> = [0xFF287C99, 0xFF6F4DB0, 0xFF8C5CB7, 0xFF4F91A8];
+        for (row in 0...4)
         {
             var label = new FlxText(20, timelineLaneY[row] + 3, 56, laneNames[row], 8);
             label.setFormat(null, 8, laneColors[row], LEFT);
@@ -986,9 +1251,9 @@ class VisualsEditorSubState extends MusicBeatSubstate
             }
         }
 
-        // Transparent hit area covers the three lanes; clicks scrub the song.
+        // Transparent hit area covers the song and all three FX lanes; clicks scrub the song.
         timelineHitArea = new FlxSprite(timelineTrackStart, timelineLaneY[0]).makeGraphic(1, 1, 0x01000000);
-        timelineHitArea.setGraphicSize(Std.int(timelineTrackWidth), Std.int(timelineLaneY[2] + 17 - timelineLaneY[0]));
+        timelineHitArea.setGraphicSize(Std.int(timelineTrackWidth), Std.int(timelineLaneY[3] + 17 - timelineLaneY[0]));
         timelineHitArea.updateHitbox();
         addTimelineVisual(timelineHitArea);
 
@@ -998,26 +1263,39 @@ class VisualsEditorSubState extends MusicBeatSubstate
             var clipStart:Float = Math.max(0, numberOr(Reflect.field(clip, 'start'), 0));
             var clipDuration:Float = Math.max(0.1, numberOr(Reflect.field(clip, 'duration'), 1));
             var ratio:Float = Math.min(1, clipStart / duration);
-            // Keep short FX clips wide enough to select and identify, similar to
-            // the minimum clip width used by video editors. Exact timing remains
-            // available in the Clip FX inspector.
-            var clipWidth:Float = Math.max(44, Math.min(timelineTrackWidth - ratio * timelineTrackWidth, clipDuration / duration * timelineTrackWidth));
+            // Keep the clip body close to its true duration. A separate wide
+            // resize grip remains selectable even for very short clips.
+            var remainingWidth:Float = Math.max(1, timelineTrackWidth - ratio * timelineTrackWidth);
+            var clipWidth:Float = Math.max(1, Math.min(remainingWidth, Math.max(12, clipDuration / duration * timelineTrackWidth)));
             var clipX:Float = timelineTrackStart + ratio * timelineTrackWidth;
-            var lane:String = Reflect.field(clip, 'track') == 'FX 2' ? 'FX 2' : 'FX 1';
-            var laneRow:Int = lane == 'FX 2' ? 2 : 1;
+            var lane:String = Std.string(Reflect.field(clip, 'track'));
+            if (lane != 'FX 2' && lane != 'FX 3') lane = 'FX 1';
+            var laneRow:Int = lane == 'FX 3' ? 3 : (lane == 'FX 2' ? 2 : 1);
             var clipY:Float = timelineLaneY[laneRow] + 1;
             var enabled:Dynamic = Reflect.field(clip, 'enabled');
-            var tint:FlxColor = enabled == false ? FlxColor.fromRGB(83, 88, 99) :
-                (i == selectedClipIndex ? FlxColor.CYAN : (lane == 'FX 2' ? FlxColor.fromRGB(177, 82, 155) : FlxColor.fromRGB(142, 99, 217)));
+            var laneTint:FlxColor = lane == 'FX 3' ? FlxColor.fromRGB(79, 145, 168) :
+                (lane == 'FX 2' ? FlxColor.fromRGB(177, 82, 155) : FlxColor.fromRGB(142, 99, 217));
+            var tint:FlxColor = enabled == false ? FlxColor.fromRGB(83, 88, 99) : (i == selectedClipIndex ? FlxColor.CYAN : laneTint);
             var bar = new FlxSprite(clipX, clipY).makeGraphic(1, 1, tint);
             bar.setGraphicSize(Std.int(clipWidth), 15);
             bar.updateHitbox();
             addTimelineVisual(bar);
             timelineClipSprites.push(bar);
 
+            var gripWidth:Float = Math.min(10, Math.max(4, clipWidth));
+            var resizeGrip = new FlxSprite(clipX + clipWidth - gripWidth, clipY).makeGraphic(1, 1, FlxColor.WHITE);
+            resizeGrip.setGraphicSize(Std.int(gripWidth), 15);
+            resizeGrip.updateHitbox();
+            resizeGrip.alpha = 0.42;
+            addTimelineVisual(resizeGrip);
+            timelineResizeHandles.push(resizeGrip);
+
             if (clipWidth > 28)
             {
                 var clipName:String = shortShaderLabel(Std.string(Reflect.field(clip, 'shader')));
+                var cameraMode:String = Std.string(Reflect.field(clip, 'cameraZoomMode'));
+                if (cameraMode != null && cameraMode != 'null' && cameraMode != 'Off')
+                    clipName += cameraMode == 'Zoom In' ? ' + CAM IN' : (cameraMode == 'Zoom Out' ? ' + CAM OUT' : ' + CAM ZOOM');
                 var clipText = new FlxText(clipX + 3, clipY + 2, clipWidth - 6, clipName, 7);
                 clipText.setFormat(null, 7, FlxColor.WHITE, LEFT);
                 addTimelineVisual(clipText);
@@ -1025,7 +1303,7 @@ class VisualsEditorSubState extends MusicBeatSubstate
         }
 
         timelinePlayhead = new FlxSprite(timelineTrackStart, timelinePanelY + 76).makeGraphic(1, 1, FlxColor.WHITE);
-        timelinePlayhead.setGraphicSize(2, Std.int(timelineLaneY[2] + 18 - (timelinePanelY + 76)));
+        timelinePlayhead.setGraphicSize(2, Std.int(timelineLaneY[3] + 18 - (timelinePanelY + 76)));
         timelinePlayhead.updateHitbox();
         addTimelineVisual(timelinePlayhead);
         updateTimelineDisplay();
@@ -1042,7 +1320,7 @@ class VisualsEditorSubState extends MusicBeatSubstate
         if (timelinePlayhead != null)
             timelinePlayhead.x = timelineTrackStart + Math.min(1, current / duration) * timelineTrackWidth;
         if (clipListText != null)
-            clipListText.text = 'SONG: ${PlayState.SONG != null ? PlayState.SONG.song : "Preview"}     FX CLIPS: ${clips.length}     DRAG CLIPS TO MOVE  /  DRAG RIGHT EDGE TO RESIZE';
+            clipListText.text = 'SONG: ${PlayState.SONG != null ? PlayState.SONG.song : "Preview"}     FX CLIPS: ${clips.length}     FX 1 / FX 2 / FX 3     DRAG TO MOVE  /  DRAG RIGHT EDGE TO RESIZE';
     }
 
     function formatTimePrecise(seconds:Float):String
@@ -1143,9 +1421,15 @@ class VisualsEditorSubState extends MusicBeatSubstate
 
     function seekSongPreview(seconds:Float):Void
     {
-        if (playState == null || FlxG.sound.music == null) return;
-        var wasPlaying:Bool = transportPlaying;
         var target:Float = Math.max(0, Math.min(songDurationSeconds, seconds));
+        if (playState == null || FlxG.sound.music == null)
+        {
+            previewElapsed = target;
+            updateShaderUniforms();
+            updateTimelineDisplay();
+            return;
+        }
+        var wasPlaying:Bool = transportPlaying;
         Conductor.songPosition = target * 1000;
         playState.setSongTime(target * 1000);
         if (!wasPlaying)
@@ -1160,8 +1444,11 @@ class VisualsEditorSubState extends MusicBeatSubstate
 
     function syncRuntimeTimeline():Void
     {
+        normalizeLuaMirrorClips();
         if (playState == null) return;
-        VisualsRuntime.install(playState, clips, originalGameFilters, originalHudFilters);
+        var runtimeClips:Array<Dynamic> = clips.copy();
+        appendPersistentPreviewClip(runtimeClips);
+        VisualsRuntime.install(playState, runtimeClips, originalGameFilters, originalHudFilters);
         runtimeInstalled = true;
         VisualsRuntime.update(playState, Math.max(0, Conductor.songPosition / 1000));
     }
@@ -1187,7 +1474,7 @@ class VisualsEditorSubState extends MusicBeatSubstate
 
     function updateTimelineMouse():Void
     {
-        if (timelineVisuals == null || timelineHitArea == null || playState == null) return;
+        if (timelineVisuals == null || timelineHitArea == null) return;
         var mouseX:Float = FlxG.mouse.getPositionInCameraView(editorCamera).x;
         var duration:Float = Math.max(1, songDurationSeconds);
         var trackStart:Float = timelineTrackStart;
@@ -1198,20 +1485,24 @@ class VisualsEditorSubState extends MusicBeatSubstate
             for (i in 0...timelineClipSprites.length)
             {
                 var bar:FlxSprite = timelineClipSprites[i];
-                if (FlxG.mouse.overlaps(bar, editorCamera))
+                var hitResizeGrip:Bool = i < timelineResizeHandles.length && FlxG.mouse.overlaps(timelineResizeHandles[i], editorCamera);
+                if (hitResizeGrip || FlxG.mouse.overlaps(bar, editorCamera))
                 {
                     selectedClipIndex = i;
+                    normalizeLuaMirrorClip(clips[i]);
+                    selectedTrack = Std.string(Reflect.field(clips[i], 'track'));
+                    if (timelineTrackDrop != null) timelineTrackDrop.selectedLabel = selectedTrack;
                     draggingClipIndex = i;
                     dragStartX = mouseX;
                     dragStartTime = numberOr(Reflect.field(clips[i], 'start'), 0);
                     dragStartDuration = numberOr(Reflect.field(clips[i], 'duration'), 1);
-                    resizingClip = mouseX >= bar.x + bar.width - 7;
+                    resizingClip = hitResizeGrip || mouseX >= bar.x + Math.max(0, bar.width - 10);
                     updateClipInspector();
                     refreshClipList();
                     break;
                 }
             }
-            if (draggingClipIndex < 0 && timelineHitArea != null && FlxG.mouse.overlaps(timelineHitArea, cameras[0]))
+            if (draggingClipIndex < 0 && timelineHitArea != null && FlxG.mouse.overlaps(timelineHitArea, editorCamera))
             {
                 var target:Float = Math.max(0, Math.min(duration, (mouseX - trackStart) / trackWidth * duration));
                 seekSongPreview(target);
@@ -1223,11 +1514,15 @@ class VisualsEditorSubState extends MusicBeatSubstate
             var delta:Float = (mouseX - dragStartX) / trackWidth * duration;
             var clip:Dynamic = clips[draggingClipIndex];
             if (resizingClip)
-                Reflect.setField(clip, 'duration', Math.max(0.1, dragStartDuration + delta));
+            {
+                var clipStart:Float = numberOr(Reflect.field(clip, 'start'), dragStartTime);
+                var maxLength:Float = Math.max(0.1, duration - clipStart);
+                Reflect.setField(clip, 'duration', Math.max(0.1, Math.min(maxLength, dragStartDuration + delta)));
+            }
             else
             {
                 var clipDur:Float = numberOr(Reflect.field(clip, 'duration'), 1);
-                Reflect.setField(clip, 'start', Math.max(0, Math.min(duration - clipDur, dragStartTime + delta)));
+                Reflect.setField(clip, 'start', Math.max(0, Math.min(Math.max(0, duration - clipDur), dragStartTime + delta)));
             }
             refreshTimelineVisuals();
         }
@@ -1246,9 +1541,66 @@ class VisualsEditorSubState extends MusicBeatSubstate
         return StringTools.lpad(Std.string(Std.int(total / 60)), '0', 2) + ':' + StringTools.lpad(Std.string(total % 60), '0', 2);
     }
 
+    function appendPersistentPreviewClip(destination:Array<Dynamic>):Void
+    {
+        if (destination == null || !shaderEnabled || selectedShader == null || selectedShader.length == 0
+            || isLuaMirrorEffect(selectedShader) || selectedShader == 'blackout_silhouette') return;
+
+        // The shader panel's preview setting is independent of the FX timeline.
+        // Keep it active alongside timeline events when Apply & Return is used.
+        for (existing in destination)
+        {
+            if (existing == null) continue;
+            var shaderName:String = Std.string(Reflect.field(existing, 'shader'));
+            var targetName:String = Std.string(Reflect.field(existing, 'target'));
+            var start:Float = numberOr(Reflect.field(existing, 'start'), 0);
+            var duration:Float = numberOr(Reflect.field(existing, 'duration'), 0);
+            if (shaderName == selectedShader && targetName == selectedTarget
+                && start <= 0 && duration >= 2147483 && Reflect.field(existing, 'enabled') != false)
+                return;
+        }
+
+        destination.push({
+            shader: selectedShader,
+            target: selectedTarget,
+            start: 0,
+            duration: 2147483,
+            intensity: shaderIntensity,
+            track: 'FX 1',
+            enabled: true,
+            cameraZoomMode: 'Off',
+            cameraZoomAmount: 0.15
+        });
+    }
+
+    function buildProjectEvents():Array<Dynamic>
+    {
+        var result:Array<Dynamic> = [];
+        for (clip in clips)
+        {
+            if (clip == null) continue;
+            var record:Dynamic = Reflect.copy(clip);
+            var shaderName:String = Std.string(Reflect.field(clip, 'shader'));
+            var eventName:String = switch (shaderName)
+            {
+                case 'mirror_kaleidoscope': 'Mirror Kaleidoscope';
+                case 'reverse_mirror_kaleidoscope': 'Reverse Mirror Kaleidoscope';
+                case 'screen_mirror_kaleidoscope': 'Screen Mirror Kaleidoscope';
+                case 'blackout_silhouette': 'BlackoutSilhouette';
+                default: labelForShader(shaderName);
+            };
+            Reflect.setField(record, 'event', eventName);
+            Reflect.setField(record, 'eventName', eventName);
+            result.push(record);
+        }
+        return result;
+    }
+
     function saveProject():Void
     {
+        normalizeLuaMirrorClips();
         var song:String = playState != null && PlayState.SONG != null ? PlayState.SONG.song : 'Untitled';
+        var projectEvents:Array<Dynamic> = buildProjectEvents();
         var data:Dynamic = {
             format: 'ADRVisualsProject',
             version: 1,
@@ -1267,7 +1619,10 @@ class VisualsEditorSubState extends MusicBeatSubstate
                 enabled: shaderEnabled,
                 intensity: shaderIntensity
             },
-            clips: clips
+            clips: clips,
+            // Export human-readable event records as well as the timeline clips.
+            // Older/newer AVP readers can consume whichever representation they use.
+            events: projectEvents
         };
         var json:String = haxe.Json.stringify(data, null, '\t');
         saveRef = new FileReference();
@@ -1362,10 +1717,26 @@ class VisualsEditorSubState extends MusicBeatSubstate
                 shaderIntensity = numberOr(Reflect.field(preview, 'intensity'), shaderIntensity);
             }
 
-            var loadedClips:Dynamic = Reflect.field(parsed, 'clips');
-            clips = loadedClips != null ? cast loadedClips : [];
+            clips = VisualsRuntime.readProjectClips(parsed);
             for (clip in clips)
+            {
                 if (Reflect.field(clip, 'enabled') == null) Reflect.setField(clip, 'enabled', true);
+                if (Reflect.field(clip, 'cameraZoomMode') == null)
+                    Reflect.setField(clip, 'cameraZoomMode', defaultCameraZoomMode(Std.string(Reflect.field(clip, 'shader'))));
+                if (Reflect.field(clip, 'cameraZoomAmount') == null) Reflect.setField(clip, 'cameraZoomAmount', 0.15);
+
+                // Normalize legacy saved mirror clips into the dedicated FX 2 lane
+                // and restore the original Lua camera targets/default screen zoom.
+                var effectName:String = Std.string(Reflect.field(clip, 'shader'));
+                if (isLuaMirrorEffect(effectName))
+                {
+                    Reflect.setField(clip, 'track', 'FX 2');
+                    Reflect.setField(clip, 'target', targetForLuaMirror(effectName));
+                    if (Reflect.field(clip, 'mirrorTargetZoom') == null)
+                        Reflect.setField(clip, 'mirrorTargetZoom', 2.0);
+                }
+            }
+            normalizeLuaMirrorClips();
             selectedClipIndex = -1;
 
             syncControlValues();

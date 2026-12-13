@@ -766,6 +766,11 @@ class PlayState extends MusicBeatState
 		splash.alpha = 0.000001; //cant make it invisible or it won't allow precaching
 
 		super.create();
+
+		// Load the song's Visuals Editor project after stage scripts and
+		// onCreatePost have finished setting up camera filters. The active mod's
+		// data/ AVP takes priority over assets/data/ bundled with the game.
+		VisualsRuntime.loadForSong(this, SONG != null ? SONG.song : songName, Song.loadedSongName);
 		Paths.clearUnusedMemory();
 
 		cacheCountdown();
@@ -4205,7 +4210,7 @@ class PlayState extends MusicBeatState
 
 		if(!runtimeShaders.exists(shaderKey) && !initLuaShader(shaderKey))
 		{
-			FlxG.log.warn('Fragment shader $shaderKey.frag is missing!');
+			FlxG.log.warn('Fragment shader $shaderKey.frag is missing! Searched: ' + ShaderLoader.lastSearchPaths.join(', '));
 			return new ErrorHandledRuntimeShader(shaderKey);
 		}
 
@@ -4235,7 +4240,7 @@ class PlayState extends MusicBeatState
 			#if (LUA_ALLOWED || HSCRIPT_ALLOWED)
 			addTextToDebug('Missing fragment shader $shaderKey.frag!', FlxColor.RED);
 			#else
-			FlxG.log.warn('Missing fragment shader $shaderKey.frag!');
+			FlxG.log.warn('Missing fragment shader $shaderKey.frag! Searched: ' + ShaderLoader.lastSearchPaths.join(', '));
 			#end
 		#else
 		FlxG.log.warn('This platform doesn\'t support Runtime Shaders!');

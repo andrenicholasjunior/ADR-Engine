@@ -165,7 +165,10 @@ class ChartingState extends MusicBeatState
 	var nextRenderedNotes:FlxTypedGroup<Note>;
 
 	// Performance & Caching System
-	var renderDensity:Int = 1024;
+	// The 32-bit value is the configurable ceiling, not a safe startup allocation.
+	// Start above the old 1,024-note cap while keeping the default sprite count bounded.
+	private static inline var DEFAULT_RENDERED_NOTE_BUDGET:Int = 65536;
+	var renderDensity:Int = DEFAULT_RENDERED_NOTE_BUDGET;
 	var removeOverlapThreshold:Int = 2;
 	var overlapPixelStepper:FlxUINumericStepper;
 	var noteDensityStepper:FlxUINumericStepper;
@@ -178,7 +181,8 @@ class ChartingState extends MusicBeatState
 	public var showEvents:Bool = true;
 	public var noteDensity:Int = 1;
 	private var noteRenderDirty:Bool = true;
-	private static inline var MAX_RENDERED_NOTES:Int = 8192;
+	// Signed 32-bit ceiling for the editor render-budget setting. This is a limit, not a preallocation; only rows actually present in the visible sections are instantiated.
+	private static inline var MAX_RENDERED_NOTES:Int = 0x7FFFFFFF;
 	private static inline var NOTE_RENDER_PADDING:Float = 260;
 	// Target two hundred million chart rows per second. Actual throughput is
 	// still bounded by the 5 ms per-frame work budget and available CPU/memory.
@@ -229,6 +233,7 @@ class ChartingState extends MusicBeatState
 	private var pendingSpamTime:Float = 0;
 	private var pendingSpamData:Int = 0;
 	private var pendingSpamSpacing:Float = 0;
+	private var pendingSpamSpacingDecay:Float = 1.0;
 	private var pendingSpamSideOffset:Int = 0;
 	private var pendingSpamType:Int = 0;
 	// HaxeFlixel normally stops updating when the window loses focus if
@@ -291,6 +296,27 @@ class ChartingState extends MusicBeatState
 	var stepperStackOffset:FlxUINumericStepper;
 	var stepperStackSideOffset:FlxUINumericStepper;
 	var stepperShrinkAmount:FlxUINumericStepper;
+
+	// The pattern editor stores one direction for each of up to sixteen steps.
+	// UI order is L, U, D, R; the chart's internal lane IDs are L, D, U, R.
+	var check_patternSpamEnabled:FlxUICheckBox;
+	var check_patternEraseMode:FlxUICheckBox;
+	var check_patternDensityRamp:FlxUICheckBox;
+	var patternDensityEndStepper:FlxUINumericStepper;
+	var patternLengthStepper:FlxUINumericStepper;
+	var patternEraseCyclesStepper:FlxUINumericStepper;
+	private var patternDirections:Array<Int> = [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3];
+	private var patternCellCheckboxes:Array<Array<FlxUICheckBox>> = [];
+	private var patternPresetIndex:Int = 0;
+	private var patternPresetNameText:FlxText;
+	private var patternPresetLabels:Array<String> = [
+		'L U D R', 'L D U R', 'L U R D', 'L D R U',
+		'U D L R', 'U L D R', 'D L U R', 'R D U L',
+		'All Left', 'All Up', 'All Down', 'All Right',
+		'L U D R x4', 'Custom'
+	];
+	private var pendingSpamPattern:Array<Int> = null;
+	private var pendingSpamPatternIndex:Int = 0;
 
 	var gridBG:FlxSprite;
 	var nextGridBG:FlxSprite;
@@ -478,6 +504,7 @@ class ChartingState extends MusicBeatState
 			{name: "Charting", label: 'Charting'},
 			{name: "Density", label: 'Density'},
 			{name: "Note Spamming", label: 'Note Spamming'},
+			{name: "Patterns Spam", label: 'Patterns'},
 			{name: "Data", label: 'Data'},
 		];
 
@@ -522,6 +549,7 @@ class ChartingState extends MusicBeatState
 		addChartingUI();
 		addDensityUI();
 		addNoteStackingUI();
+		addPatternSpamUI();
 		addDataUI();
 		updateHeads();
 		updateWaveform();
@@ -620,6 +648,9 @@ class ChartingState extends MusicBeatState
 			openSubState(new Prompt('This action will clear current progress.\n\nProceed?', function() {
 				pendingSpamCount = 0;
 				pendingSpamSection = -1;
+				pendingSpamSpacingDecay = 1.0;
+				pendingSpamPattern = null;
+				pendingSpamPatternIndex = 0;
 				pendingSpamRateAccumulator = 0;
 				lastSpamProcessTimestamp = 0;
 				endSpamBackgroundMode();
@@ -884,6 +915,7 @@ class ChartingState extends MusicBeatState
 				if (pendingSpamSection == curSec) {
 					pendingSpamCount = 0;
 					pendingSpamSection = -1;
+					pendingSpamSpacingDecay = 1.0;
 					pendingSpamRateAccumulator = 0;
 					lastSpamProcessTimestamp = 0;
 					endSpamBackgroundMode();
@@ -1244,6 +1276,204 @@ class ChartingState extends MusicBeatState
 		UI_box.addGroup(tab_group_stacking);
 	}
 
+	/** Build the 16-step / four-lane Pattern Spam editor. */
+	function addPatternSpamUI():Void
+	{
+		var tab_group_patterns = new FlxUI(null, UI_box);
+		tab_group_patterns.name = 'Patterns Spam';
+
+		check_patternSpamEnabled = new FlxUICheckBox(10, 8, null, null, 'Enable Pattern Spam', 135);
+		check_patternSpamEnabled.name = 'check_patternSpamEnabled';
+		check_patternSpamEnabled.checked = false;
+
+		check_patternEraseMode = new FlxUICheckBox(150, 8, null, null, 'Remove Pattern', 125);
+		check_patternEraseMode.name = 'check_patternEraseMode';
+		check_patternEraseMode.checked = false;
+
+		patternLengthStepper = new FlxUINumericStepper(10, 36, 1, 16, 1, 16, 0);
+		patternLengthStepper.name = 'pattern_length';
+		blockPressWhileTypingOnStepper.push(patternLengthStepper);
+
+		patternEraseCyclesStepper = new FlxUINumericStepper(155, 36, 1, 1, 1, 64, 0);
+		patternEraseCyclesStepper.name = 'pattern_erase_cycles';
+		blockPressWhileTypingOnStepper.push(patternEraseCyclesStepper);
+
+		tab_group_patterns.add(check_patternSpamEnabled);
+		tab_group_patterns.add(check_patternEraseMode);
+		tab_group_patterns.add(patternLengthStepper);
+		tab_group_patterns.add(new FlxText(78, 42, 65, 'Length'));
+		tab_group_patterns.add(patternEraseCyclesStepper);
+		tab_group_patterns.add(new FlxText(220, 42, 78, 'Erase cycles'));
+
+		// Quick presets use fixed Prev/Next controls instead of a drop-down.
+		// This avoids the menu covering the checkbox grid when it opens.
+		tab_group_patterns.add(new FlxText(10, 66, 52, 'Preset:'));
+		patternPresetNameText = new FlxText(62, 65, 100, patternPresetLabels[0], 10);
+		patternPresetNameText.setFormat(Paths.font("vcr.ttf"), 10, FlxColor.WHITE, LEFT);
+		tab_group_patterns.add(patternPresetNameText);
+
+		var previousPatternPreset:FlxButton = new FlxButton(168, 62, 'Prev', function() {
+			cyclePatternPreset(-1);
+		});
+		previousPatternPreset.setGraphicSize(42, 18);
+		previousPatternPreset.updateHitbox();
+		var nextPatternPreset:FlxButton = new FlxButton(215, 62, 'Next', function() {
+			cyclePatternPreset(1);
+		});
+		nextPatternPreset.setGraphicSize(42, 18);
+		nextPatternPreset.updateHitbox();
+		tab_group_patterns.add(previousPatternPreset);
+		tab_group_patterns.add(nextPatternPreset);
+
+		tab_group_patterns.add(new FlxText(10, 88, 30, 'Step'));
+		var directionLabels:Array<String> = ['L', 'U', 'D', 'R'];
+		patternCellCheckboxes = [];
+		for (direction in 0...4) {
+			tab_group_patterns.add(new FlxText(56 + direction * 42, 88, 20, directionLabels[direction]));
+		}
+
+		// Each step is a four-column checkbox row. Exactly one direction can be
+		// selected per row, giving Custom patterns a compact radio-style grid.
+		for (step in 0...16) {
+			var rowCheckboxes:Array<FlxUICheckBox> = [];
+			tab_group_patterns.add(new FlxText(12, 106 + step * 15, 30, (step + 1) + '.'));
+			for (direction in 0...4) {
+				var cell:FlxUICheckBox = createPatternCell(step, direction);
+				rowCheckboxes.push(cell);
+				tab_group_patterns.add(cell);
+			}
+			patternCellCheckboxes.push(rowCheckboxes);
+		}
+
+		var resetPatternButton:FlxButton = new FlxButton(10, 350, 'Reset 16', function() {
+			applyPatternPreset(12);
+		});
+		resetPatternButton.setGraphicSize(82, 20);
+		resetPatternButton.updateHitbox();
+
+		var reversePatternButton:FlxButton = new FlxButton(105, 350, 'Reverse', function() {
+			var activeLength:Int = Std.int(FlxMath.bound(Math.floor(patternLengthStepper.value), 1, 16));
+			var reversed:Array<Int> = patternDirections.copy();
+			for (i in 0...activeLength) reversed[i] = patternDirections[activeLength - 1 - i];
+			patternDirections = reversed;
+			setCustomPatternPreset();
+			refreshPatternMakerCheckboxes();
+		});
+		reversePatternButton.setGraphicSize(65, 20);
+		reversePatternButton.updateHitbox();
+
+		tab_group_patterns.add(resetPatternButton);
+		tab_group_patterns.add(reversePatternButton);
+
+		// A density ramp progressively shortens the time gap between notes.
+		// It can be combined with any lane preset, including All Up/Down/Left/Right.
+		check_patternDensityRamp = new FlxUICheckBox(10, 376, null, null, 'Density Ramp', 110);
+		check_patternDensityRamp.name = 'check_patternDensityRamp';
+		check_patternDensityRamp.checked = false;
+		patternDensityEndStepper = new FlxUINumericStepper(155, 372, 1, 5, 1, 50, 0);
+		patternDensityEndStepper.name = 'pattern_density_end_percent';
+		blockPressWhileTypingOnStepper.push(patternDensityEndStepper);
+		tab_group_patterns.add(check_patternDensityRamp);
+		tab_group_patterns.add(patternDensityEndStepper);
+		tab_group_patterns.add(new FlxText(220, 378, 78, 'End gap %', 9));
+
+		UI_box.addGroup(tab_group_patterns);
+		refreshPatternMakerCheckboxes();
+	}
+
+	/** Apply a built-in lane sequence to the pattern grid. */
+	private function applyPatternPreset(presetIndex:Int):Void
+	{
+		if (presetIndex < 0 || presetIndex >= patternPresetLabels.length) return;
+		patternPresetIndex = presetIndex;
+		updatePatternPresetLabel();
+		if (patternPresetLabels[presetIndex] == 'Custom') return;
+
+		var sequence:Array<Int> = [0, 1, 2, 3];
+		var activeLength:Int = 16;
+		switch (presetIndex) {
+			case 0: sequence = [0, 1, 2, 3]; // L U D R
+			case 1: sequence = [0, 2, 1, 3]; // L D U R
+			case 2: sequence = [0, 1, 3, 2]; // L U R D
+			case 3: sequence = [0, 2, 3, 1]; // L D R U
+			case 4: sequence = [1, 2, 0, 3]; // U D L R
+			case 5: sequence = [1, 0, 2, 3]; // U L D R
+			case 6: sequence = [2, 0, 1, 3]; // D L U R
+			case 7: sequence = [3, 2, 1, 0]; // R D U L
+			case 8: sequence = [0]; // All Left
+			case 9: sequence = [1]; // All Up
+			case 10: sequence = [2]; // All Down
+			case 11: sequence = [3]; // All Right
+			case 12:
+				sequence = [0, 1, 2, 3];
+				activeLength = 16;
+			default: return;
+		}
+
+		patternDirections = [];
+		for (i in 0...16) patternDirections.push(sequence[i % sequence.length]);
+		patternLengthStepper.value = activeLength;
+		refreshPatternMakerCheckboxes();
+	}
+
+	/** Cycle through the named presets without opening an overlay menu. */
+	private function cyclePatternPreset(direction:Int):Void
+	{
+		if (patternPresetLabels == null || patternPresetLabels.length == 0) return;
+		var nextIndex:Int = patternPresetIndex + direction;
+		if (nextIndex < 0) nextIndex = patternPresetLabels.length - 1;
+		if (nextIndex >= patternPresetLabels.length) nextIndex = 0;
+		patternPresetIndex = nextIndex;
+		updatePatternPresetLabel();
+		if (patternPresetLabels[nextIndex] != 'Custom') applyPatternPreset(nextIndex);
+	}
+
+	/** Show Custom after the user edits any checkbox or reverses the sequence. */
+	private function setCustomPatternPreset():Void
+	{
+		patternPresetIndex = patternPresetLabels.length - 1;
+		updatePatternPresetLabel();
+	}
+
+	private function updatePatternPresetLabel():Void
+	{
+		if (patternPresetNameText != null && patternPresetIndex >= 0 && patternPresetIndex < patternPresetLabels.length)
+			patternPresetNameText.text = patternPresetLabels[patternPresetIndex];
+	}
+
+	private function createPatternCell(step:Int, direction:Int):FlxUICheckBox
+	{
+		// Direction names are shown in the column headers, so each cell is just
+		// a checkbox. The callback enforces one selected direction per step.
+		var selectedStep:Int = step;
+		var selectedDirection:Int = direction;
+		var cell:FlxUICheckBox = new FlxUICheckBox(58 + selectedDirection * 42, 104 + selectedStep * 15,
+			null, null, '', 0, function() {
+			patternDirections[selectedStep] = selectedDirection;
+			setCustomPatternPreset();
+			refreshPatternMakerCheckboxes();
+		});
+		cell.checked = patternDirections[selectedStep] == selectedDirection;
+		return cell;
+	}
+
+	private function refreshPatternMakerCheckboxes():Void
+	{
+		if (patternCellCheckboxes == null) return;
+		var activeLength:Int = patternLengthStepper == null ? 16 : Std.int(Math.floor(patternLengthStepper.value));
+		if (activeLength < 1) activeLength = 1;
+		if (activeLength > 16) activeLength = 16;
+		for (step in 0...patternCellCheckboxes.length) {
+			for (direction in 0...patternCellCheckboxes[step].length) {
+				var cell:FlxUICheckBox = patternCellCheckboxes[step][direction];
+				if (cell == null) continue;
+				cell.checked = patternDirections[step] == direction;
+				// Keep unused steps editable, but dim them while outside the length.
+				cell.alpha = step < activeLength ? 1 : 0.4;
+			}
+		}
+	}
+
 	function addDensityUI():Void
 	{
 		var tab_group_density = new FlxUI(null, UI_box);
@@ -1304,7 +1534,7 @@ class ChartingState extends MusicBeatState
 		tab_group_density.add(noteAlphaStepper);
 		tab_group_density.add(showNotesCheckbox);
 		tab_group_density.add(showEventsCheckbox);
-		tab_group_density.add(new FlxText(10, 202, 0, 'Maximum rendered note heads:'));
+		tab_group_density.add(new FlxText(10, 202, 0, 'Render budget (default 65,536; 32-bit max 2,147,483,647):'));
 		tab_group_density.add(renderLimitStepper);
 		tab_group_density.add(new FlxText(10, 265, 0, 'Overlap Threshold (pixels):'));
 		tab_group_density.add(overlapPixelStepper);
@@ -2235,6 +2465,11 @@ class ChartingState extends MusicBeatState
 				case 'render_limit':
 					renderDensity = Std.int(FlxMath.bound(nums.value, 128, MAX_RENDERED_NOTES));
 					updateGrid();
+				case 'pattern_length':
+					nums.value = Std.int(FlxMath.bound(Math.floor(nums.value), 1, 16));
+					refreshPatternMakerCheckboxes();
+				case 'pattern_erase_cycles':
+					nums.value = Std.int(FlxMath.bound(Math.floor(nums.value), 1, 64));
 				case 'inst_volume':
 					FlxG.sound.music.volume = nums.value;
 					if (check_mute_inst.checked) FlxG.sound.music.volume = 0;
@@ -2398,6 +2633,8 @@ class ChartingState extends MusicBeatState
 							selectNote(note);
 							curSelectedNote[3] = curNoteTypes[currentType];
 							updateGrid();
+						} else if (check_patternEraseMode != null && check_patternEraseMode.checked) {
+							erasePatternAtNote(note);
 						} else {
 							deleteNote(note);
 						}
@@ -2429,8 +2666,12 @@ class ChartingState extends MusicBeatState
 							addNote(null, null, null, false);
 							var baseTime:Float = curSelectedNote[0];
 							var baseData:Int = Std.int(curSelectedNote[1]);
-							var spacing:Float = safeMultiplier == 0 ? 0 : (15000 / Conductor.bpm) / safeMultiplier;
+							// One chart step is Conductor.stepCrochet (the vertical sixteenth-note
+							// row used by the 16-step editor grid). The spam multiplier adds
+							// notes inside that span without changing the span itself.
+							var spacing:Float = safeMultiplier <= 0 ? 0 : Conductor.stepCrochet / safeMultiplier;
 							var sideOffset:Int = Std.int(Math.floor(stepperStackSideOffset.value));
+							var spamPattern:Array<Int> = getPatternLanesForAnchor(baseData);
 							invalidateRenderCache(curSec);
 							currentCount = getNoteAmount(); // Include the clicked note before calculating capacity.
 							currentSectionCount = getSectionNoteCount(curSec);
@@ -2443,8 +2684,25 @@ class ChartingState extends MusicBeatState
 								FlxG.log.add("Spam request capped at this section's maximum supported signed 64-bit note count.");
 							else if (requestedAdditional > remainingChartCapacity)
 								FlxG.log.add('Spam request capped at the maximum supported signed 64-bit chart note count.');
-							if (addCount > Int64.ofInt(0))
-								queueNoteSpam(addCount, curSec, baseTime, baseData, spacing, sideOffset, currentType);
+							if (addCount > Int64.ofInt(0)) {
+								var spacingDecay:Float = 1.0;
+								if (spamPattern != null && check_patternDensityRamp != null && check_patternDensityRamp.checked) {
+									var endGapPercent:Float = patternDensityEndStepper == null ? 5 : patternDensityEndStepper.value;
+									endGapPercent = FlxMath.bound(endGapPercent, 1, 50);
+									var rampIntervals:Float = Std.parseFloat(Int64.toStr(addCount));
+									spacingDecay = calculateDensityRampDecay(rampIntervals, endGapPercent);
+
+									// Normalize the geometric ramp so its first-to-last time span
+									// always occupies the selected number of chart grid boxes.
+									// Spam Count / Multiplier now changes how many notes fill the
+									// ramp, not how much vertical chart space the ramp occupies.
+									var activePatternLength:Int = patternLengthStepper == null ? 16 : Std.int(FlxMath.bound(Math.floor(patternLengthStepper.value), 1, 16));
+									var targetSpan:Float = (activePatternLength - 1) * getPatternGridStepDuration();
+									var normalizedSpacing:Float = calculateDensityRampStartSpacing(targetSpan, rampIntervals, spacingDecay);
+									if (normalizedSpacing > 0) spacing = normalizedSpacing;
+								}
+								queueNoteSpam(addCount, curSec, baseTime, baseData, spacing, sideOffset, currentType, spamPattern, spacingDecay);
+							}
 							updateGrid();
 							updateNoteUI();
 						}
@@ -2786,6 +3044,7 @@ class ChartingState extends MusicBeatState
 				"\n\nTotal Notes: " + formatCountWithCommas64(getNoteAmount()) +
 				"\nSection Notes: " + formatCountWithCommas64(getSectionNoteCount(curSec)) +
 				"\nRendered Sprites: " + (curRenderedNotes.length + nextRenderedNotes.length) +
+				"\nRender Budget: " + formatCountWithCommas(renderDensity) + " / " + formatCountWithCommas(MAX_RENDERED_NOTES) +
 				"\nShow Notes/Events: " + showNotes + "/" + showEvents +
 				"\nEditor Update: " + Std.string(FlxMath.roundDecimal(lastChartUpdateMs, 2)) + " ms" +
 				"\nEditor Draw: " + Std.string(FlxMath.roundDecimal(lastChartDrawMs, 2)) + " ms" +
@@ -2901,6 +3160,7 @@ class ChartingState extends MusicBeatState
 		endSpamBackgroundMode();
 		pendingSpamCount = 0;
 		pendingSpamSection = -1;
+		pendingSpamSpacingDecay = 1.0;
 		pendingSpamRateAccumulator = 0;
 		lastSpamProcessTimestamp = 0;
 		spamRateWindowStart = 0;
@@ -3831,6 +4091,7 @@ class ChartingState extends MusicBeatState
 	{
 		pendingSpamCount = 0;
 		pendingSpamSection = -1;
+		pendingSpamSpacingDecay = 1.0;
 		pendingSpamRateAccumulator = 0;
 		lastSpamProcessTimestamp = 0;
 		endSpamBackgroundMode();
@@ -3947,7 +4208,139 @@ class ChartingState extends MusicBeatState
 		spamBackgroundModeActive = false;
 	}
 
-	private function queueNoteSpam(count:Int64, sectionIndex:Int, startTime:Float, startData:Int, spacing:Float, sideOffset:Int, noteType:Int):Void
+	/** Duration of one vertical grid step in the chart editor. */
+	private function getPatternGridStepDuration():Float
+	{
+		var stepDuration:Float = Conductor.stepCrochet;
+		if (stepDuration <= 0 || Math.isNaN(stepDuration)) {
+			var bpm:Float = Conductor.bpm > 0 ? Conductor.bpm : 120;
+			stepDuration = 15000 / bpm;
+		}
+		return stepDuration;
+	}
+
+	/** Return the geometric gap ratio for the requested final gap percentage. */
+	private function calculateDensityRampDecay(intervalCount:Float, endGapPercent:Float):Float
+	{
+		if (intervalCount <= 1) return 1.0;
+		var endRatio:Float = FlxMath.bound(endGapPercent, 1, 50) / 100;
+		return Math.pow(endRatio, 1 / (intervalCount - 1));
+	}
+
+	/**
+	 * Normalize the first gap of a geometric ramp to a fixed total chart span.
+	 * This is O(1), even for very large spam counts.
+	 */
+	private function calculateDensityRampStartSpacing(targetSpan:Float, intervalCount:Float, decay:Float):Float
+	{
+		if (targetSpan <= 0 || intervalCount <= 0) return 0;
+		var geometricSum:Float;
+		if (Math.abs(1 - decay) < 0.000001)
+			geometricSum = intervalCount;
+		else
+			geometricSum = (1 - Math.pow(decay, intervalCount)) / (1 - decay);
+		if (geometricSum <= 0 || Math.isNaN(geometricSum)) return targetSpan / intervalCount;
+		return targetSpan / geometricSum;
+	}
+
+	/**
+	 * Convert the visible L/U/D/R pattern into the chart's 0-7 lane IDs.
+	 * The first pattern cell is rotated to match the lane that was clicked.
+	 */
+	private function getPatternLanesForAnchor(startLane:Int, force:Bool = false):Array<Int>
+	{
+		if (!force && (check_patternSpamEnabled == null || !check_patternSpamEnabled.checked)) return null;
+		if (patternDirections == null || patternDirections.length == 0) return null;
+
+		var patternLength:Int = patternLengthStepper == null ? 16 : Std.int(Math.floor(patternLengthStepper.value));
+		if (patternLength < 1) patternLength = 1;
+		if (patternLength > 16) patternLength = 16;
+
+		// Pattern editor order: L, U, D, R. Psych's internal lanes: L, D, U, R.
+		var directionToLane:Array<Int> = [0, 2, 1, 3];
+		var laneToDirection:Array<Int> = [0, 2, 1, 3];
+		var sideBase:Int = startLane >= 4 ? 4 : 0;
+		var clickedDirection:Int = laneToDirection[startLane % 4];
+		var firstDirection:Int = patternDirections[0];
+		var rotation:Int = (clickedDirection - firstDirection + 4) % 4;
+		var result:Array<Int> = [];
+		for (step in 0...patternLength) {
+			var direction:Int = (patternDirections[step] + rotation) % 4;
+			result.push(sideBase + directionToLane[direction]);
+		}
+		return result;
+	}
+
+	/** Remove one or more complete pattern cycles beginning at the clicked note. */
+	private function erasePatternAtNote(note:Note):Void
+	{
+		if (note == null || note.noteData < 0 || _song == null || curSec < 0 || curSec >= _song.notes.length) return;
+		var startLane:Int = note.noteData;
+		if (note.mustPress != _song.notes[curSec].mustHitSection) startLane += 4;
+		var lanes:Array<Int> = getPatternLanesForAnchor(startLane, true);
+		if (lanes == null || lanes.length == 0) return;
+
+		var multiplier:Float = clampSpamMultiplier(stepperStackOffset == null ? 1 : stepperStackOffset.value);
+		var spacing:Float = multiplier <= 0 ? 0 : getPatternGridStepDuration() / multiplier;
+		var cycles:Int = patternEraseCyclesStepper == null ? 1 : Std.int(Math.floor(patternEraseCyclesStepper.value));
+		if (cycles < 1) cycles = 1;
+		if (cycles > 64) cycles = 64;
+		var totalSteps:Int = lanes.length * cycles;
+		var targetTime:Float = note.strumTime;
+		var spacingDecay:Float = 1.0;
+		if (check_patternDensityRamp != null && check_patternDensityRamp.checked && totalSteps > 1) {
+			var endGapPercent:Float = patternDensityEndStepper == null ? 5 : patternDensityEndStepper.value;
+			endGapPercent = FlxMath.bound(endGapPercent, 1, 50);
+			var rampIntervals:Float = totalSteps - 1;
+			spacingDecay = calculateDensityRampDecay(rampIntervals, endGapPercent);
+			// A complete set of erase cycles belongs to the same 16-box span
+			// used when the pattern was generated.
+			var targetSpan:Float = (lanes.length - 1) * getPatternGridStepDuration();
+			var normalizedSpacing:Float = calculateDensityRampStartSpacing(targetSpan, rampIntervals, spacingDecay);
+			if (normalizedSpacing > 0) spacing = normalizedSpacing;
+		}
+		var removed:Int = 0;
+
+		for (step in 0...totalSteps) {
+			var targetLane:Int = lanes[step % lanes.length];
+			var removedThisStep:Bool = false;
+			var sectionNotes:Array<Dynamic> = _song.notes[curSec].sectionNotes;
+			if (sectionNotes != null) {
+				for (row in sectionNotes) {
+					if (row != null && row.length > 1 && row[0] == targetTime && Std.int(row[1]) == targetLane) {
+						if (row == curSelectedNote) curSelectedNote = null;
+						sectionNotes.remove(row);
+						removedThisStep = true;
+						break;
+					}
+				}
+			}
+			if (!removedThisStep) {
+				var packed:PackedNoteBuffer = getPackedSpamSection(curSec);
+				if (packed != null) {
+					var packedIndex:Int = packed.find(targetTime, targetLane);
+					if (packedIndex >= 0) {
+						packed.removeAt(packedIndex);
+						removedThisStep = true;
+						if (packed.length == 0) packedSpamSections.remove(curSec);
+					}
+				}
+			}
+			if (removedThisStep) removed++;
+			targetTime += spacing;
+			spacing *= spacingDecay;
+		}
+
+		if (removed > 0) {
+			invalidateRenderCache(curSec);
+			updateGrid();
+			FlxG.log.add('Removed ' + removed + ' note(s) from the clicked pattern sequence.');
+		} else {
+			FlxG.log.add('No matching pattern notes were found. Check the pattern length and spam multiplier.');
+		}
+	}
+
+	private function queueNoteSpam(count:Int64, sectionIndex:Int, startTime:Float, startData:Int, spacing:Float, sideOffset:Int, noteType:Int, lanePattern:Array<Int> = null, spacingDecay:Float = 1.0):Void
 	{
 		if (_song == null || _song.notes == null || count <= 0 || sectionIndex < 0 || sectionIndex >= _song.notes.length || _song.notes[sectionIndex] == null) return;
 
@@ -3983,8 +4376,11 @@ class ChartingState extends MusicBeatState
 		pendingSpamTime = startTime;
 		pendingSpamData = startData;
 		pendingSpamSpacing = spacing;
+		pendingSpamSpacingDecay = (spacingDecay > 0 && spacingDecay <= 1) ? spacingDecay : 1.0;
 		pendingSpamSideOffset = sideOffset;
 		pendingSpamType = noteType;
+		pendingSpamPattern = lanePattern;
+		pendingSpamPatternIndex = lanePattern != null && lanePattern.length > 0 ? (1 % lanePattern.length) : 0;
 		pendingSpamRateAccumulator = 0;
 		lastSpamProcessTimestamp = haxe.Timer.stamp();
 		spamRateWindowStart = lastSpamProcessTimestamp;
@@ -4010,6 +4406,9 @@ class ChartingState extends MusicBeatState
 		if (_song == null || _song.notes == null || pendingSpamSection < 0 || pendingSpamSection >= _song.notes.length || _song.notes[pendingSpamSection] == null) {
 			pendingSpamCount = 0;
 			pendingSpamSection = -1;
+			pendingSpamSpacingDecay = 1.0;
+			pendingSpamPattern = null;
+			pendingSpamPatternIndex = 0;
 			pendingSpamRateAccumulator = 0;
 			lastSpamProcessTimestamp = 0;
 			endSpamBackgroundMode();
@@ -4064,6 +4463,7 @@ class ChartingState extends MusicBeatState
 		var writeTime:Float = pendingSpamTime;
 		var writeData:Int = pendingSpamData;
 		var spacing:Float = pendingSpamSpacing;
+		var spacingDecay:Float = pendingSpamSpacingDecay;
 		var sideOffset:Int = pendingSpamSideOffset;
 		var generated:Int = 0;
 		// Start conservatively, then enlarge batches only after measured throughput
@@ -4079,12 +4479,16 @@ class ChartingState extends MusicBeatState
 			var requestedBatch:Int = batchLimit - generated;
 			if (requestedBatch > generatedBatchSize) requestedBatch = generatedBatchSize;
 			var appended:Int = packedNotes.appendGeneratedBatch(requestedBatch, writeTime, writeData,
-				spacing, sideOffset, 0, spamTypeId);
+				spacing, sideOffset, 0, spamTypeId, pendingSpamPattern, pendingSpamPatternIndex, spacingDecay);
 			if (appended <= 0) {
 				appendFailed = true;
 				break;
 			}
 			generated += appended;
+			if (pendingSpamPattern != null && pendingSpamPattern.length > 0)
+				pendingSpamPatternIndex = (pendingSpamPatternIndex + appended) % pendingSpamPattern.length;
+			// Continue the same exponential spacing curve across chunk boundaries.
+			if (spacingDecay != 1.0) spacing *= Math.pow(spacingDecay, appended);
 			writeTime = packedNotes.getLastWrittenTime();
 			writeData = packedNotes.getLastWrittenLane();
 			if (appended < requestedBatch) {
@@ -4095,6 +4499,7 @@ class ChartingState extends MusicBeatState
 		}
 		pendingSpamTime = writeTime;
 		pendingSpamData = writeData;
+		pendingSpamSpacing = spacing;
 		if (generated <= 0) {
 			if (appendFailed) {
 				FlxG.log.error('Note spam stopped because compact storage could not append another row. Existing generated notes were preserved.');
@@ -4149,6 +4554,9 @@ class ChartingState extends MusicBeatState
 		}
 		var completedSection:Int = pendingSpamSection;
 		pendingSpamSection = -1;
+		pendingSpamSpacingDecay = 1.0;
+		pendingSpamPattern = null;
+		pendingSpamPatternIndex = 0;
 		endSpamBackgroundMode();
 		invalidateRenderCache(completedSection, false);
 		pendingSpamRateAccumulator = 0;
