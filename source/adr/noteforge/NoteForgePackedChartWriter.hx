@@ -94,7 +94,7 @@ class NoteForgePackedChartWriter
 			adr: {
 				format: 1,
 				minReader: 1,
-				madeBy: 'ADR Engine: v0.0.1',
+				madeBy: 'ADR Engine: v0.0.2',
 				compression: levelUsed,
 				method: how == STORE ? 'Store' : method,
 				filter: filter && lvl > 0,

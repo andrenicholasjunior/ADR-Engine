@@ -38,7 +38,7 @@ class CreditsState extends MusicBeatState
 		#end
 
 		var defaultList:Array<Array<String>> = [ //Name - Icon name - Description - Link - BG Color
-			["ADR Engine: v0.0.1"],
+			["ADR Engine: v0.0.2"],
 			["ADR Engine Core", "", "ADR gameplay, NoteForge, chart-cache, optimization and video-rendering integration", "", "5843A8"],
 			[""],
 			["Psych Engine Team"],
