@@ -118,6 +118,8 @@ class NoteForgeCodec
 			var outLens:Array<Float> = ln != null ? [] : null;
 			var w:Int = 0;
 			var run:Float = 0;
+			var hasHolds:Bool = false;
+			var maxHold:Float = 0;
 			var i:Int = 0;
 			while (i < n) {
 				var start:Float = src[i];
@@ -131,6 +133,10 @@ class NoteForgeCodec
 						j++;
 					}
 				}
+				if (hold > 0) {
+					hasHolds = true;
+					if (hold > maxHold) maxHold = hold;
+				}
 				run += c;
 				times[w] = start / 1000;
 				cum[w] = run;
@@ -142,6 +148,8 @@ class NoteForgeCodec
 			lane.times = times;
 			lane.cum = cum;
 			lane.lens = outLens;
+			lane.hasHolds = hasHolds;
+			lane.maxLen = maxHold / 1000;
 			total += run;
 			shown += w;
 			outLanes.push(lane);

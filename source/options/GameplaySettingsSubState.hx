@@ -26,6 +26,13 @@ class GameplaySettingsSubState extends BaseOptionsMenu
 			BOOL);
 		addOption(option);
 
+		var option:Option = new Option('Info',
+			'Shows live gameplay statistics in the top-right corner (0.7.3 HUD). NPS counts notes in the last one-second window. Rendered shows notes drawn and notes not drawn in the latest frame.',
+			'infoDisplay',
+			STRING,
+			['Off', 'NPS', 'Rendered', 'Both']);
+		addOption(option);
+
 		var option:Option = new Option('Ghost Tapping',
 			"If checked, you won't get misses from pressing keys\nwhile there are no notes able to be hit.",
 			'ghostTapping',

@@ -27,6 +27,8 @@ import adr.noteforge.NoteForgeConfig;
 	public var camZooms:Bool = true;
 	public var hideHud:Bool = false;
 	public var noteOffset:Int = 0;
+	// Optional 0.7.3-style gameplay info overlay: Off, NPS, Rendered, or Both.
+	public var infoDisplay:String = 'Off';
 	public var arrowRGB:Array<Array<FlxColor>> = [
 		[0xFFC24B99, 0xFFFFFFFF, 0xFF3C1F56],
 		[0xFF00FFFF, 0xFFFFFFFF, 0xFF1542B7],
@@ -82,6 +84,7 @@ import adr.noteforge.NoteForgeConfig;
 
 	// Runtime mirrors for NoteForge JSON settings. Tuning values are loaded from noteforge-settings.json; only the master switch and statistics toggle remain in the in-game menu.
 	public var enableNoteForge:Bool = true;
+	public var noteForgeDenseOptimizer:Bool = true;
 	public var charsAndBG:Bool = true;
 	public var showNoteStats:Bool = false;
 	public var noteForgeDensityPx:Float = 1.0;

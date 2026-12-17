@@ -38,6 +38,7 @@ class VisualsEditorSubState extends MusicBeatSubstate
         {id: 'mirror_zoom_in', label: 'Mirror Tile Zoom In'},
         {id: 'mirror_zoom_out', label: 'Mirror Tile Zoom Out'},
         {id: 'mirror_tile_sequence', label: 'Mirror Tile Zoom Sequence'},
+        {id: 'mirror_fold', label: 'Mirror Fold / Shine'},
         {id: 'chromatic', label: 'Chromatic RGB'},
         {id: 'rain', label: 'Raindrops Lens'},
         {id: 'shake', label: 'Shake / Zoom Bump'},
@@ -408,10 +409,10 @@ class VisualsEditorSubState extends MusicBeatSubstate
             var buttonLabel:String = shortShaderLabel(shaderId);
             var col:Int = i % 2;
             var row:Int = Std.int(i / 2);
-            var button = new PsychUIButton(15 + col * 126, 30 + row * 25, buttonLabel, function()
+            var button = new PsychUIButton(15 + col * 126, 30 + row * 22, buttonLabel, function()
             {
                 addShaderClip(shaderId);
-            }, 120, 21);
+            }, 120, 20);
             libraryTab.add(button);
             effectQuickButtons.push(button);
         }
@@ -431,6 +432,7 @@ class VisualsEditorSubState extends MusicBeatSubstate
             case 'mirror_zoom_in': 'Mirror Zoom In';
             case 'mirror_zoom_out': 'Mirror Zoom Out';
             case 'mirror_tile_sequence': 'Tile Sequence';
+            case 'mirror_fold': 'Mirror Fold';
             case 'chromatic': 'Chromatic RGB';
             case 'rain': 'Rain Drops';
             case 'shake': 'Shake / Zoom';
@@ -799,6 +801,8 @@ class VisualsEditorSubState extends MusicBeatSubstate
         {
             if (clipDurationStepper != null) clipDurationStepper.value = 2.0;
         }
+        else if (id == 'mirror_fold' && clipDurationStepper != null)
+            clipDurationStepper.value = 2.0;
         else if (id == 'mirror_tile_sequence' && clipDurationStepper != null)
             clipDurationStepper.value = 2.5;
 
@@ -885,7 +889,8 @@ class VisualsEditorSubState extends MusicBeatSubstate
         var previewCycle:Float = 2.0;
         var progress:Float = time / previewCycle;
         progress -= Math.floor(progress);
-        if (selectedShader == 'mirror_zoom_in' || selectedShader == 'mirror_zoom_out' || selectedShader == 'mirror_tile_sequence')
+        if (selectedShader == 'mirror_zoom_in' || selectedShader == 'mirror_zoom_out' || selectedShader == 'mirror_tile_sequence'
+            || selectedShader == 'mirror_fold')
             currentShader.setFloat('uProgress', progress);
         if (selectedShader == 'mirror_kaleidoscope' || selectedShader == 'reverse_mirror_kaleidoscope' || selectedShader == 'screen_mirror_kaleidoscope')
         {

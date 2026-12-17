@@ -84,6 +84,9 @@ class AndresHud extends FlxSpriteGroup
 	{
 		var sprite:FlxSprite = new FlxSprite();
 		sprite.makeGraphic(1, 1, FlxColor.WHITE);
+		// makeGraphic centers the origin; keep it at the top-left so scaled
+		// rectangles draw from their x/y instead of shifting by half their size.
+		sprite.origin.set(0, 0);
 		sprite.scrollFactor.set();
 		sprite.antialiasing = false;
 		return sprite;

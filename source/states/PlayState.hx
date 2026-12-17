@@ -234,6 +234,9 @@ class PlayState extends MusicBeatState
 
 	public var botplaySine:Float = 0;
 	public var botplayTxt:FlxText;
+	public var gameplayInfoText:FlxText;
+	private var gameplayInfoRefresh:Float = 0;
+	private var lastLegacyHud:Null<Bool> = null;
 
 	public var iconP1:HealthIcon;
 	public var iconP2:HealthIcon;
@@ -258,6 +261,19 @@ class PlayState extends MusicBeatState
 	public var noteNPS:Float = 0;
 	public var noteNPSMax:Float = 0;
 	private var noteCountTimes:Array<Float> = [];
+
+	// Native Andres Hud (built from andreshud.lua, no Lua script needed).
+	public var andresHud:AndresHud;
+	private var hudOpponentNpsTimes:Array<Float> = [];
+	private var hudPlayerNpsTimes:Array<Float> = [];
+	private var hudOpponentNPS:Float = 0;
+	private var hudPlayerNPS:Float = 0;
+	private var hudOpponentNPSMax:Float = 0;
+	private var hudPlayerNPSMax:Float = 0;
+	private var chartOpponentNPSValue:Float = 0;
+	private var chartPlayerNPSValue:Float = 0;
+	private var chartOpponentMaxNPSValue:Float = 0;
+	private var chartPlayerMaxNPSValue:Float = 0;
 	public var songHits:Float = 0.0;
 	public var songMisses:Float = 0.0;
 	public var scoreTxt:FlxText;
@@ -676,19 +692,31 @@ class PlayState extends MusicBeatState
 		scoreTxt.borderSize = 1.25;
 		scoreTxt.visible = !ClientPrefs.data.hideHud;
 		uiGroup.add(scoreTxt);
+		andresHud = new AndresHud();
+		andresHud.cameras = [camHUD];
+		add(andresHud);
 		#if cpp
 		if(noteForge != null) maxScore = noteForge.store.chartNoteCount * 350;
 		#end
 		updateScoreText();
 
-		botplayTxt = new FlxText(400, healthBar.y - 90, FlxG.width - 800, Language.getPhrase("Botplay").toUpperCase(), 32);
+		botplayTxt = new FlxText(400, timeBar.y + 55, FlxG.width - 800, Language.getPhrase("Botplay").toUpperCase(), 32);
 		botplayTxt.setFormat(Paths.font("vcr.ttf"), 32, FlxColor.WHITE, CENTER, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
 		botplayTxt.scrollFactor.set();
 		botplayTxt.borderSize = 1.25;
-		botplayTxt.visible = cpuControlled;
+		botplayTxt.visible = cpuControlled && !ClientPrefs.data.hideHud;
 		uiGroup.add(botplayTxt);
 		if(ClientPrefs.data.downScroll)
-			botplayTxt.y = healthBar.y + 70;
+			botplayTxt.y = timeBar.y - 78;
+
+		gameplayInfoText = new FlxText(FlxG.width - 470, 10, 460, '', 16);
+		gameplayInfoText.setFormat(Paths.font('vcr.ttf'), 16, FlxColor.WHITE, RIGHT, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+		gameplayInfoText.scrollFactor.set();
+		gameplayInfoText.borderSize = 1.25;
+		gameplayInfoText.cameras = [camHUD];
+		gameplayInfoText.visible = false;
+		uiGroup.add(gameplayInfoText);
+		updateAndresHud();
 
 		uiGroup.cameras = [camHUD];
 		noteGroup.cameras = [camHUD];
@@ -1305,8 +1333,16 @@ class PlayState extends MusicBeatState
 
 	private function recordNoteCount(opponent:Bool):Void
 	{
-		if(opponent) opponentNoteCount++;
-		else playerNoteCount++;
+		if(opponent)
+		{
+			opponentNoteCount++;
+			hudOpponentNpsTimes.push(Conductor.songPosition);
+		}
+		else
+		{
+			playerNoteCount++;
+			hudPlayerNpsTimes.push(Conductor.songPosition);
+		}
 		noteCountTimes.push(Conductor.songPosition);
 		updateScoreText();
 	}
@@ -1320,7 +1356,11 @@ class PlayState extends MusicBeatState
 		opponentChartPassedCount = opponentCount;
 		playerChartTotalCount = playerTotal;
 		opponentChartTotalCount = opponentTotal;
-		chartNPSValue = Math.max(0, playerNPS) + Math.max(0, opponentNPS);
+		chartPlayerNPSValue = Math.max(0, playerNPS);
+		chartOpponentNPSValue = Math.max(0, opponentNPS);
+		if(chartPlayerNPSValue > chartPlayerMaxNPSValue) chartPlayerMaxNPSValue = chartPlayerNPSValue;
+		if(chartOpponentNPSValue > chartOpponentMaxNPSValue) chartOpponentMaxNPSValue = chartOpponentNPSValue;
+		chartNPSValue = chartPlayerNPSValue + chartOpponentNPSValue;
 		if(chartNPSValue > chartMaxNPSValue) chartMaxNPSValue = chartNPSValue;
 		chartNoteTotalsReady = true;
 		updateScoreText();
@@ -1340,6 +1380,134 @@ class PlayState extends MusicBeatState
 			noteNPS = currentNPS;
 			updateScoreText();
 		}
+
+		while(hudPlayerNpsTimes.length > 0 && hudPlayerNpsTimes[0] < cutoff) hudPlayerNpsTimes.shift();
+		while(hudPlayerNpsTimes.length > 0 && hudPlayerNpsTimes[hudPlayerNpsTimes.length - 1] > Conductor.songPosition) hudPlayerNpsTimes.pop();
+		hudPlayerNPS = hudPlayerNpsTimes.length;
+		if(hudPlayerNPS > hudPlayerNPSMax) hudPlayerNPSMax = hudPlayerNPS;
+
+		while(hudOpponentNpsTimes.length > 0 && hudOpponentNpsTimes[0] < cutoff) hudOpponentNpsTimes.shift();
+		while(hudOpponentNpsTimes.length > 0 && hudOpponentNpsTimes[hudOpponentNpsTimes.length - 1] > Conductor.songPosition) hudOpponentNpsTimes.pop();
+		hudOpponentNPS = hudOpponentNpsTimes.length;
+		if(hudOpponentNPS > hudOpponentNPSMax) hudOpponentNPSMax = hudOpponentNPS;
+	}
+
+	// Gameplay uses the Psych 0.7.3 HUD (ADR Engine: Reworked layout).
+	// The Visuals Editor preview keeps the 1.0.4 HUD.
+	private inline function isLegacyHudActive():Bool
+		return !PauseSubState.isVisualsEditorOpen;
+
+	private function updateAndresHud():Void
+	{
+		if(andresHud == null) return;
+		var legacyHud:Bool = isLegacyHudActive();
+		if(lastLegacyHud == null || lastLegacyHud != legacyHud)
+		{
+			lastLegacyHud = legacyHud;
+			if(botplayTxt != null)
+			{
+				if(legacyHud)
+					botplayTxt.y = ClientPrefs.data.downScroll ? timeBar.y - 78 : timeBar.y + 55;
+				else
+					botplayTxt.y = ClientPrefs.data.downScroll ? healthBar.y + 70 : healthBar.y - 90;
+			}
+			gameplayInfoRefresh = 1;
+			updateScoreText();
+		}
+		andresHud.visible = !legacyHud;
+		if(botplayTxt != null) botplayTxt.visible = cpuControlled && !ClientPrefs.data.hideHud;
+		var showTime:Bool = ClientPrefs.data.timeBarType != 'Disabled';
+		if(timeTxt != null) timeTxt.visible = showTime && !ClientPrefs.data.hideHud && !endingSong;
+		if(timeBar != null) timeBar.visible = showTime && !ClientPrefs.data.hideHud && !endingSong;
+
+		if(gameplayInfoText != null)
+		{
+			var showInfo:Bool = legacyHud && !ClientPrefs.data.hideHud && ClientPrefs.data.infoDisplay != 'Off';
+			if(gameplayInfoText.visible != showInfo) gameplayInfoText.visible = showInfo;
+			if(showInfo) refreshGameplayInfo();
+		}
+
+		if(legacyHud) return;
+
+		andresHud.setBotplayMode(cpuControlled);
+		andresHud.setHudY(cpuControlled ? 10 : Math.max(10, FlxG.height - 80));
+
+		var colorChar:Character = dad;
+		if(gf != null && curSection >= 0 && curSection < SONG.notes.length && SONG.notes[curSection] != null
+			&& SONG.notes[curSection].gfSection) colorChar = gf;
+		if(colorChar != null) andresHud.setOpponentColor(colorChar.healthColorArray);
+
+		var useChartProgress:Bool = noteForge != null && chartNoteTotalsReady;
+		var opponent:Float = Math.ffloor((useChartProgress ? opponentChartPassedCount : opponentNoteCount) + 0.5);
+		var player:Float = Math.ffloor((useChartProgress ? playerChartPassedCount : playerNoteCount) + 0.5);
+		var total:Float = Math.ffloor(opponent + player);
+		var oppNps:Float = Math.ffloor((useChartProgress ? chartOpponentNPSValue : hudOpponentNPS) + 0.5);
+		var oppMaxNps:Float = Math.ffloor((useChartProgress ? chartOpponentMaxNPSValue : hudOpponentNPSMax) + 0.5);
+		var plrNps:Float = Math.ffloor((useChartProgress ? chartPlayerNPSValue : hudPlayerNPS) + 0.5);
+		var plrMaxNps:Float = Math.ffloor((useChartProgress ? chartPlayerMaxNPSValue : hudPlayerNPSMax) + 0.5);
+		var commas:Bool = ClientPrefs.data.addCommaOnEveryThirdDigit;
+
+		andresHud.setValues(
+			formatNoteCount(oppNps, commas) + ' / ' + formatNoteCount(oppMaxNps, commas),
+			formatNoteCount(opponent, commas),
+			formatNoteCount(total, commas),
+			formatNoteCount(player, commas),
+			formatNoteCount(plrNps, commas) + ' / ' + formatNoteCount(plrMaxNps, commas));
+
+		var scoreText:String = formatNoteCount(songScore, commas);
+		if(songScore < 0) scoreText = '-' + formatNoteCount(-songScore, commas);
+		var misses:Float = Math.ffloor(Math.max(0, songMisses) + 0.5);
+		var accPercent:Int = Std.int(Math.floor(Math.max(0, ratingPercent) * 100 + 0.5));
+		andresHud.setNormalText('[Score: ' + scoreText + '] [Misses: ' + formatNoteCount(misses, false)
+			+ '] [Accuracy: ' + accPercent + '%]');
+	}
+
+	private function refreshGameplayInfo(force:Bool = false):Void
+	{
+		if(gameplayInfoText == null) return;
+		var mode:String = ClientPrefs.data.infoDisplay;
+		var showNps:Bool = mode == 'NPS' || mode == 'Both';
+		var showRendered:Bool = mode == 'Rendered' || mode == 'Both';
+		if(!showNps && !showRendered)
+		{
+			if(gameplayInfoText.text.length > 0) gameplayInfoText.text = '';
+			return;
+		}
+		gameplayInfoRefresh += FlxG.elapsed;
+		if(!force && gameplayInfoRefresh < 0.1) return;
+		gameplayInfoRefresh = 0;
+
+		var useChartProgress:Bool = noteForge != null && chartNoteTotalsReady;
+		var lines:Array<String> = [];
+		if(showNps)
+		{
+			var oppNps:Float = useChartProgress ? chartOpponentNPSValue : hudOpponentNPS;
+			var playNps:Float = useChartProgress ? chartPlayerNPSValue : hudPlayerNPS;
+			var bothNps:Float = useChartProgress ? chartNPSValue : noteNPS;
+			var oppMax:Float = useChartProgress ? chartOpponentMaxNPSValue : hudOpponentNPSMax;
+			var playMax:Float = useChartProgress ? chartPlayerMaxNPSValue : hudPlayerNPSMax;
+			var bothMax:Float = useChartProgress ? chartMaxNPSValue : noteNPSMax;
+			lines.push('Opp NPS: ' + formatNoteCount(oppNps) + ' / ' + formatNoteCount(oppMax));
+			lines.push('Play NPS: ' + formatNoteCount(playNps) + ' / ' + formatNoteCount(playMax));
+			lines.push('Both NPS: ' + formatNoteCount(bothNps) + ' / ' + formatNoteCount(bothMax));
+		}
+		if(showRendered)
+		{
+			#if cpp
+			if(noteForge != null && noteForge.layer != null)
+			{
+				var drawn:Float = noteForge.layer.drawnNotes;
+				var skipped:Float = noteForge.layer.skippedNotes + noteForge.layer.compactedNotes;
+				lines.push('Rendered/Skipped: ' + formatNoteCount(drawn) + ' / ' + formatNoteCount(skipped));
+			}
+			else
+			#end
+			{
+				var activeNotes:Float = notes == null ? 0 : notes.length;
+				lines.push('Rendered/Skipped: ' + formatNoteCount(activeNotes) + ' / 0');
+			}
+		}
+		gameplayInfoText.text = lines.join('\n');
 	}
 
 	// Complete chart total for ScoreTxt only.
@@ -1359,6 +1527,24 @@ class PlayState extends MusicBeatState
 	public dynamic function updateScoreText()
 	{
 		if(scoreTxt == null) return;
+		if(isLegacyHudActive())
+		{
+			// Psych 0.7.3 HUD score line (ADR Engine: Reworked).
+			var str:String = ratingName;
+			if(totalPlayed != 0)
+			{
+				var percent:Float = CoolUtil.floorDecimal(ratingPercent * 100, 2);
+				str += ' (${percent}%) - ${ratingFC}';
+			}
+			var scoreText:String = formatNoteCount(songScore, false);
+			if(songScore < 0) scoreText = '-' + formatNoteCount(-songScore, false);
+			var tempScore:String = 'Score: ' + scoreText
+				+ (!instakillOnMiss ? ' | Misses: ' + formatNoteCount(songMisses, false) : '')
+				+ ' | Rating: ' + str;
+			scoreTxt.text = tempScore + '\n';
+			return;
+		}
+		// 1.0.4 HUD used by the Visuals Editor preview.
 		// Keep these as Float: Math.floor() avoids the signed 32-bit limit of Math.round().
 		var useChartProgress:Bool = noteForge != null && chartNoteTotalsReady;
 		var opponent:Float = Math.ffloor((useChartProgress ? opponentChartPassedCount : opponentNoteCount) + 0.5);
@@ -1563,6 +1749,16 @@ class PlayState extends MusicBeatState
 		noteNPS = 0;
 		noteNPSMax = 0;
 		noteCountTimes = [];
+		hudOpponentNpsTimes = [];
+		hudPlayerNpsTimes = [];
+		hudOpponentNPS = 0;
+		hudPlayerNPS = 0;
+		hudOpponentNPSMax = 0;
+		hudPlayerNPSMax = 0;
+		chartOpponentNPSValue = 0;
+		chartPlayerNPSValue = 0;
+		chartOpponentMaxNPSValue = 0;
+		chartPlayerMaxNPSValue = 0;
 		var oldNote:Note = null;
 		var sectionsData:Array<SwagSection> = PlayState.SONG.notes;
 		var ghostNotesCaught:Int = 0;
@@ -2246,6 +2442,7 @@ class PlayState extends MusicBeatState
 		#end
 		// NoteForge supplies multiplicity-aware chart NPS; legacy charts use hit events.
 		if(!paused && noteForge == null) updateNoteNPS();
+		updateAndresHud();
 
 		if(!ClientPrefs.data.disableScriptVariableSync) setOnScripts('botPlay', cpuControlled);
 		callOnScripts('onUpdatePost', [elapsed]);
@@ -3070,7 +3267,7 @@ class PlayState extends MusicBeatState
 		// Clear the pending flag even when the popup option was switched off.
 		pendingCombinedCountPopup = false;
 		if (!ClientPrefs.data.countBothNumbers || !ClientPrefs.data.enablePopUpScore
-			|| ClientPrefs.data.hideHud || !ClientPrefs.data.showNumPopup || comboGroup == null)
+			|| !ClientPrefs.data.showNumPopup || comboGroup == null)
 			return;
 		// Only replace previous number glyphs; keep the current rating and combo sprites.
 		if (!ClientPrefs.data.comboStacking)
@@ -3142,7 +3339,7 @@ class PlayState extends MusicBeatState
 		// PlayState booleans, because those can become stale after options are changed.
 		var wantRating:Bool = !ClientPrefs.data.hideHud && ClientPrefs.data.showRatingPopup;
 		var wantCombo:Bool = !ClientPrefs.data.hideHud && ClientPrefs.data.showComboPopup;
-		var wantNumbers:Bool = !ClientPrefs.data.hideHud && ClientPrefs.data.showNumPopup;
+		var wantNumbers:Bool = ClientPrefs.data.showNumPopup;
 		if (!wantRating && !wantCombo && !wantNumbers) return daRating;
 
 		var placement:Float = FlxG.width * 0.35;

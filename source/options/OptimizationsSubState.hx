@@ -12,6 +12,10 @@ class OptimizationsSubState extends BaseOptionsMenu
 			'Uses NoteForge for optimized note rendering, chart caching and streaming. Turn this off to completely bypass NoteForge and use the standard Psych Engine note renderer with full note arrays.',
 			'enableNoteForge', BOOL));
 
+		addOption(new Option('Enable Density Optimizer',
+			'Merges extremely dense note lanes into one strip with a merged hold bar to keep 60 FPS. Turn this off to use the normal NoteForge renderer for every note.',
+			'noteForgeDenseOptimizer', BOOL));
+
 		// The remaining NoteForge tuning values are read exclusively from noteforge-settings.json.
 
 		addOption(new Option('Show Note Statistics',

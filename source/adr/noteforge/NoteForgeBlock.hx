@@ -10,6 +10,12 @@ class LaneData
 
 	public var lens:Array<Float>;
 
+	// True when at least one row in this block has a hold, and the longest hold
+	// length in milliseconds. The dense renderer uses these to draw the merged
+	// hold body without walking millions of rows.
+	public var hasHolds:Bool = false;
+	public var maxLen:Float = 0;
+
 	public function new() {}
 
 	public inline function lowerBound(t:Float):Int

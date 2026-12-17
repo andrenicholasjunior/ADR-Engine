@@ -19,6 +19,15 @@ Flixel bitmap sampler is not a Shadertoy audio FFT texture. VisualsRuntime
 currently supplies uBass = 0; connect an audio spectrum analyser to make
 the glow react to bass. uTime and uIntensity are supplied by the editor.
 
+Mirror Fold / Shine (mirror_fold.frag)
+-------------------------------------
+Reconstruction of the supplied 9-frame reference strip. A folded sheet sweeps
+in from the right: its dark back fills a band, the bright crease and free edge
+bracket that band, and the mirrored image shows at both edges. The crease
+straightens into a band across the middle, then the frame blows out to white
+and releases. uProgress (0..1) runs the sequence, so the clip's own start and
+length set the timing. The effect returns the untouched image at 0 and 1.
+
 Mirror Tile Zoom effects
 ------------------------
 - mirror_zoom_in.frag animates the mirrored grid from its base framing toward

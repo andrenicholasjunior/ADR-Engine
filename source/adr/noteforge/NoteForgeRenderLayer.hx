@@ -11,10 +11,18 @@ import flixel.math.FlxRect;
 import adr.noteforge.NoteForgeBlock.LaneData;
 
 // flixel quads, raw openfl drawQuads gave us black squares lol
+@:access(flixel.graphics.tile.FlxDrawQuadsItem)
 class NoteForgeRenderLayer extends FlxBasic
 {
-	inline static var MAX_QUADS = 400000;
 	static inline var CONFIRM_FPS:Float = 24;
+	// Above this many visible rows in one lane, merge the overlapping stack into
+	// one strip quad. Every row in the span is still counted and represented.
+	static inline var DENSE_LANE_THRESHOLD:Int = 192;
+	#if (openfl >= "8.5.0")
+	inline static var VERTICES_PER_QUAD:Int = 4;
+	#else
+	inline static var VERTICES_PER_QUAD:Int = 6;
+	#end
 
 	public var store:NoteForgeStore;
 	public var skin(default, null):NoteForgeNoteSkin;
@@ -23,6 +31,7 @@ class NoteForgeRenderLayer extends FlxBasic
 	public var pxPerMs:Float = 0.45;
 
 	public var skipPx:Float = 1;
+	public var denseOptimizer:Bool = true;
 	public var smooth:Bool = false;
 
 	public var strumX:Array<Float> = [];
@@ -63,7 +72,6 @@ class NoteForgeRenderLayer extends FlxBasic
 	var indices:Vector<Int>;
 	var transforms:Vector<Float>;
 	var quads:Int = 0;
-	var quadLimit:Int = MAX_QUADS;
 
 	var lastHit:Array<Float> = [];
 	var lastLen:Array<Float> = [];
@@ -112,7 +120,7 @@ class NoteForgeRenderLayer extends FlxBasic
 
 	inline function quad(id:Int, x:Float, y:Float, sx:Float, sy:Float):Void
 	{
-		if(id >= 0 && quads < quadLimit) {
+		if(id >= 0) {
 			indices[quads] = id;
 			var o:Int = quads * 6;
 			transforms[o] = sx;
@@ -147,17 +155,13 @@ class NoteForgeRenderLayer extends FlxBasic
 		}
 		for (side in 0...2) {
 			quads = 0;
-			quadLimit = MAX_QUADS;
 			indices = sideIndices[side];
 			transforms = sideTransforms[side];
 			if (side == NoteForgeStore.PLAYER || showOpponent) {
-				// Reserve slots for receptors and splashes so dense charts cannot crowd them out.
-				quadLimit = MAX_QUADS - keys * 2;
-				if(showNotes) for(k in 0...keys) drawLane(side * keys + k, songTime);
+				if (showNotes) for (k in 0...keys) drawLane(side * keys + k, songTime);
 				// Gameplay uses the standard animated StrumNote group as a separate
 				// layer above the scrolling notes. Keep this disabled there to avoid
 				// drawing a duplicate set of batched receptors.
-				quadLimit = MAX_QUADS;
 				if (showStrums) for (k in 0...keys) drawStrum(side * keys + k, songTime);
 				// Hit splashes intentionally remain above notes and receptors.
 				if (side == NoteForgeStore.PLAYER ? splashPlayer : splashOpp) for (k in 0...keys) drawSplash(side * keys + k, songTime);
@@ -278,6 +282,23 @@ class NoteForgeRenderLayer extends FlxBasic
 		var lastBlock:Int = store.blockAt(tEnd);
 		if(lastBlock >= blocks.length) lastBlock = blocks.length - 1;
 		while(lastBlock >= firstBlock && blocks[lastBlock].startMs >= tEnd) lastBlock--;
+
+		var denseId:Int = skin.denseNote[k];
+		if (denseOptimizer && noteId >= 0 && denseId >= 0) {
+			var visible:Int = 0;
+			for (bi in firstBlock...lastBlock + 1) {
+				var bl:Array<LaneData> = blocks[bi].lanes;
+				if (bl == null || l >= bl.length) continue;
+				var ld:LaneData = bl[l];
+				if (ld == null) continue;
+				visible += ld.lowerBound(tEnd) - ld.lowerBound(from);
+			}
+			if (visible > DENSE_LANE_THRESHOLD && pxPerMs > 0 && visible > (tEnd - from) * pxPerMs * 2) {
+				drawDenseLane(l, k, songTime, firstBlock, lastBlock, from, tEnd, denseId, dir, cx, sy, noteId, holds);
+				return;
+			}
+		}
+
 		var b:Int = lastBlock;
 		while (b >= firstBlock) {
 			var block:NoteForgeBlock = blocks[b];
@@ -317,6 +338,77 @@ class NoteForgeRenderLayer extends FlxBasic
 		}
 	}
 
+	function drawDenseLane(l:Int, k:Int, songTime:Float, firstBlock:Int, lastBlock:Int, from:Float, tEnd:Float,
+		denseId:Int, dir:Float, cx:Float, sy:Float, noteId:Int, holds:Bool):Void
+	{
+		var blocks:Array<NoteForgeBlock> = store.blocks;
+		var tFirst:Float = Math.POSITIVE_INFINITY;
+		var tLast:Float = Math.NEGATIVE_INFINITY;
+		var holdEnd:Float = Math.NEGATIVE_INFINITY;
+		var entries:Int = 0;
+		var logical:Float = 0;
+		for (bi in firstBlock...lastBlock + 1) {
+			var bl:Array<LaneData> = blocks[bi].lanes;
+			if (bl == null || l >= bl.length) continue;
+			var ld:LaneData = bl[l];
+			if (ld == null) continue;
+			var s:Int = ld.lowerBound(from);
+			var e:Int = ld.lowerBound(tEnd);
+			if (e <= s) continue;
+			entries += e - s;
+			logical += ld.notesBefore(e) - ld.notesBefore(s);
+			var tf:Float = ld.times[s];
+			var tl:Float = ld.times[e - 1];
+			if (tf < tFirst) tFirst = tf;
+			if (tl > tLast) tLast = tl;
+			if (holds && ld.hasHolds) {
+				var end:Float = tl + ld.maxLen;
+				if (end > holdEnd) holdEnd = end;
+			}
+		}
+		if (entries == 0) return;
+
+		var yA:Float = sy + dir * (tFirst - songTime) * pxPerMs;
+		var yB:Float = sy + dir * (tLast - songTime) * pxPerMs;
+		var noteH:Float = skin.tileH[noteId];
+		var top:Float = Math.min(yA, yB) - noteH / 2;
+		var bottom:Float = Math.max(yA, yB) + noteH / 2;
+		var stripH:Float = bottom - top;
+		if (stripH > 0) {
+			var dw:Float = skin.tileW[denseId];
+			var dh:Float = skin.tileH[denseId];
+			quad(denseId, cx - dw / 2, top, 1, stripH / dh);
+		}
+		// Draw the merged hold bodies over the stacked note heads, matching the
+		// original far-to-near order where the newest hold bar sits on top.
+		if (holds && holdEnd > songTime) {
+			var piece:Int = skin.holdPiece[k];
+			var cap:Int = skin.holdEnd[k];
+			if (piece >= 0) {
+				var startT:Float = tFirst;
+				var stopT:Float = holdEnd < tEnd ? holdEnd : tEnd;
+				if (stopT > startT) {
+					var len:Float = (stopT - startT) * pxPerMs;
+					if (len >= 0.5) {
+						var pw:Float = skin.tileW[piece];
+						var y:Float = dir > 0 ? yA : yA - len;
+						quad(piece, cx - pw / 2, y, 1, len / skin.tileH[piece]);
+					}
+					if (holdEnd < tEnd && cap >= 0) {
+						var endY:Float = yA + dir * (len - 1);
+						var cw:Float = skin.tileW[cap];
+						quad(cap, cx - cw / 2, endY, 1, dir > 0 ? 1 : -1);
+					}
+				}
+			}
+		}
+		// Keep a crisp arrow head at both ends of the merged stream.
+		centred(noteId, cx, yA);
+		if (yB != yA) centred(noteId, cx, yB);
+		drawnNotes += entries;
+		if (logical > entries) compactedNotes += logical - entries;
+	}
+
 	function hold(k:Int, cx:Float, fromY:Float, fromT:Float, endT:Float, tEnd:Float, songTime:Float, dir:Float):Void
 	{
 		var piece:Int = skin.holdPiece[k];
@@ -352,9 +444,10 @@ class NoteForgeRenderLayer extends FlxBasic
 		return lo;
 	}
 
-	override function draw():Void
+			override function draw():Void
 	{
 		if (graphic == null) return;
+		var skinRects:Vector<Float> = skin.rects;
 		for (cam in cameras) {
 			if(cam == null || !cam.visible || !cam.exists) continue;
 			for (side in 0...2) {
@@ -364,10 +457,25 @@ class NoteForgeRenderLayer extends FlxBasic
 				var tr:Vector<Float> = sideTransforms[side];
 				var ct:ColorTransform = tint[side];
 				var item:FlxDrawQuadsItem = cam.startQuadBatch(graphic, false, false, null, smooth, null);
+				var rectsArr:Vector<Float> = item.rects;
+				var trArr:Vector<Float> = item.transforms;
+				var alArr:Array<Float> = item.alphas;
+				var alpha:Float = ct.alphaMultiplier;
 				for (q in 0...n) {
+					var id:Int = ids[q];
+					var ri:Int = id * 4;
+					rectsArr.push(skinRects[ri]);
+					rectsArr.push(skinRects[ri + 1]);
+					rectsArr.push(skinRects[ri + 2]);
+					rectsArr.push(skinRects[ri + 3]);
 					var o:Int = q * 6;
-					mtx.setTo(tr[o], tr[o + 1], tr[o + 2], tr[o + 3], tr[o + 4], tr[o + 5]);
-					item.addQuad(frames[ids[q]], mtx, ct);
+					trArr.push(tr[o]);
+					trArr.push(tr[o + 1]);
+					trArr.push(tr[o + 2]);
+					trArr.push(tr[o + 3]);
+					trArr.push(tr[o + 4]);
+					trArr.push(tr[o + 5]);
+					for (v in 0...VERTICES_PER_QUAD) alArr.push(alpha);
 				}
 			}
 		}

@@ -108,6 +108,10 @@ class NoteForgeNoteSkin
 	public var confirm(default, null):Array<Array<Int>> = [];
 	public var press(default, null):Array<Array<Int>> = [];
 	public var note(default, null):Array<Int> = [];
+	// One 1-row vertical composite per lane note sprite. Dense streams draw this
+	// as a stretched strip so every note in the span is still represented with
+	// a single quad instead of millions of overlapping sprites.
+	public var denseNote(default, null):Array<Int> = [];
 
 	public var holdPiece(default, null):Array<Int> = [];
 	public var holdEnd(default, null):Array<Int> = [];
@@ -251,6 +255,21 @@ class NoteForgeNoteSkin
 	function pack():Void
 	{
 		for (c in cells) c.bake();
+		var denseByNote:Map<Int, Int> = new Map();
+		for (l in 0...keys) {
+			var srcId:Int = note[l];
+			if (srcId < 0) {
+				denseNote.push(-1);
+				continue;
+			}
+			if (!denseByNote.exists(srcId)) {
+				var denseCell:Cell = new Cell(null, null, null, 1, 1, cells[srcId]);
+				denseCell.bake();
+				denseByNote.set(srcId, cells.length);
+				cells.push(denseCell);
+			}
+			denseNote.push(denseByNote.get(srcId));
+		}
 		var order:Array<Cell> = cells.copy();
 		order.sort((a, b) -> b.h - a.h);
 		var W:Int = 4096, PAD:Int = 2;
@@ -326,13 +345,21 @@ private class Cell
 	var s:Float;
 	var alpha:Float;
 
-	public function new(sp:Sparrow, f:SubTex, pal:Array<Int>, s:Float, alpha:Float)
+	var denseSrc:Cell;
+
+	public function new(sp:Sparrow, f:SubTex, pal:Array<Int>, s:Float, alpha:Float, ?denseSrc:Cell)
 	{
 		this.sp = sp;
 		this.f = f;
 		this.pal = pal;
 		this.s = s;
 		this.alpha = alpha;
+		this.denseSrc = denseSrc;
+		if (denseSrc != null) {
+			w = denseSrc.w;
+			h = 2;
+			return;
+		}
 		w = Std.int(Math.max(1, Math.ceil(f.fw * s)));
 		h = Std.int(Math.max(1, Math.ceil(f.fh * s)));
 	}
@@ -340,6 +367,10 @@ private class Cell
 	public function bake():Void
 	{
 		px = Bytes.alloc(w * h * 4);
+		if (denseSrc != null) {
+			bakeDense();
+			return;
+		}
 
 		var cw:Int = f.rot ? f.h : f.w;
 		var ch:Int = f.rot ? f.w : f.h;
@@ -400,5 +431,47 @@ private class Cell
 			}
 		}
 		sp = null;
+	}
+
+	// Stack the baked sprite down a column until alpha saturates. This matches
+	// the vertical stripes seen when thousands of note heads overlap in a lane
+	// and is used as a repeating dense-stream texture.
+	function bakeDense():Void
+	{
+		var sw:Int = denseSrc.w;
+		var sh:Int = denseSrc.h;
+		var src:Bytes = denseSrc.px;
+		for (ox in 0...w) {
+			var pr:Float = 0, pg:Float = 0, pb:Float = 0, pa:Float = 0;
+			for (pass in 0...4) {
+				for (oy in 0...sh) {
+					var o:Int = (oy * sw + ox) * 4;
+					var sa:Float = src.get(o) / 255;
+					if (sa <= 0) continue;
+					var sr:Float = src.get(o + 1) / 255 * sa;
+					var sg:Float = src.get(o + 2) / 255 * sa;
+					var sb:Float = src.get(o + 3) / 255 * sa;
+					var inv:Float = 1 - sa;
+					pr = sr + pr * inv;
+					pg = sg + pg * inv;
+					pb = sb + pb * inv;
+					pa = sa + pa * inv;
+				}
+			}
+			var r:Int = 0, g:Int = 0, b:Int = 0, a:Int = 0;
+			if (pa > 0.0001) {
+				r = Std.int(Math.max(0, Math.min(255, Math.round(pr / pa * 255))));
+				g = Std.int(Math.max(0, Math.min(255, Math.round(pg / pa * 255))));
+				b = Std.int(Math.max(0, Math.min(255, Math.round(pb / pa * 255))));
+				a = Std.int(Math.max(0, Math.min(255, Math.round(pa * 255))));
+			}
+			for (oy in 0...h) {
+				var o:Int = (oy * w + ox) * 4;
+				px.set(o, a);
+				px.set(o + 1, r);
+				px.set(o + 2, g);
+				px.set(o + 3, b);
+			}
+		}
 	}
 }

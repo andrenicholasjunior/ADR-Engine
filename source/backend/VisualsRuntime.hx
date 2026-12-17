@@ -560,6 +560,7 @@ class VisualsRuntime
             case 'mirrorzoomin': 'mirror_zoom_in';
             case 'mirrorzoomout': 'mirror_zoom_out';
             case 'mirrortilesequence': 'mirror_tile_sequence';
+            case 'mirrorfold', 'mirrorfoldshine': 'mirror_fold';
             case 'chromatic': 'chromatic';
             case 'rain': 'rain';
             case 'shake': 'shake';
@@ -855,7 +856,8 @@ class VisualsRuntime
                 shader.setFloat('uBass', 0);
 
                 var progress:Float = Math.max(0, Math.min(1, (songTime - start) / Math.max(0.001, duration)));
-                if (effectName == 'mirror_zoom_in' || effectName == 'mirror_zoom_out' || effectName == 'mirror_tile_sequence')
+                if (effectName == 'mirror_zoom_in' || effectName == 'mirror_zoom_out' || effectName == 'mirror_tile_sequence'
+                    || effectName == 'mirror_fold')
                     shader.setFloat('uProgress', progress);
 
                 var target:String = normalizeCameraTarget(safeString(Reflect.field(clip, 'target')));

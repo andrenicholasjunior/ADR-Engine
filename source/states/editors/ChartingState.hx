@@ -48,6 +48,11 @@ import flixel.addons.ui.FlxUIDropDownMenu;
 import flixel.addons.ui.FlxUINumericStepper;
 import flixel.addons.ui.FlxUISlider;
 import flixel.addons.ui.FlxUITabMenu;
+import flixel.addons.ui.FlxUICursor;
+import flixel.addons.ui.FlxUITooltipManager;
+import flixel.addons.ui.interfaces.IFireTongue;
+import flixel.addons.ui.interfaces.IFlxUIState;
+import flixel.addons.ui.interfaces.IFlxUIWidget;
 
 import lime.media.AudioBuffer;
 import lime.utils.Assets;
@@ -83,8 +88,18 @@ import states.editors.content.Prompt;
 @:access(flixel.sound.FlxSound._sound)
 @:access(openfl.media.Sound.__buffer)
 
-class ChartingState extends MusicBeatState
+class ChartingState extends MusicBeatState implements IFlxUIState
 {
+	// FlxUI widgets only send their events to a state that implements IFlxUIState.
+	public var tooltips(default, null):FlxUITooltipManager = null;
+	#if FLX_MOUSE
+	public var cursor:FlxUICursor = null;
+	#end
+	private var _tongue:IFireTongue = null;
+
+	public function forceFocus(b:Bool, thing:IFlxUIWidget):Void {}
+	public function getRequest(id:String, sender:Dynamic, data:Dynamic, ?params:Array<Dynamic>):Dynamic return null;
+
 	public static var noteTypeList:Array<String> = [
 		'',
 		'Alt Animation',
@@ -2398,7 +2413,7 @@ class ChartingState extends MusicBeatState
 		bullshitUI.add(title);
 	}
 
-	function getEvent(id:String, sender:Dynamic, data:Dynamic, ?params:Array<Dynamic>)
+	public function getEvent(id:String, sender:Dynamic, data:Dynamic, ?params:Array<Dynamic>)
 	{
 		if (id == FlxUICheckBox.CLICK_EVENT) {
 			var check:FlxUICheckBox = cast sender;
@@ -2414,6 +2429,10 @@ class ChartingState extends MusicBeatState
 					updateHeads();
 				case 'Change BPM':
 					_song.notes[curSec].changeBPM = check.checked;
+					if (check.checked) {
+						if (_song.notes[curSec].bpm == null) _song.notes[curSec].bpm = stepperSectionBPM.value;
+						stepperSectionBPM.value = _song.notes[curSec].bpm;
+					}
 					sectionCacheDirty = true;
 					invalidateEventRenderCache();
 					updateGrid();
@@ -2437,8 +2456,9 @@ class ChartingState extends MusicBeatState
 					nums.value = _song.bpm;
 					sectionCacheDirty = true;
 					invalidateEventRenderCache();
+					Conductor.bpm = _song.bpm;
 					Conductor.mapBPMChanges(_song);
-					Conductor.bpm = nums.value;
+					if (!_song.notes[curSec].changeBPM) stepperSectionBPM.value = Conductor.bpm;
 					stepperSusLength.stepSize = Math.ceil(Conductor.stepCrochet / 2);
 					updateGrid();
 				case 'note_susLength':
@@ -3532,7 +3552,7 @@ class ChartingState extends MusicBeatState
 		check_gfSection.checked = sec.gfSection;
 		check_altAnim.checked = sec.altAnim;
 		check_changeBPM.checked = sec.changeBPM;
-		stepperSectionBPM.value = sec.bpm;
+		stepperSectionBPM.value = (sec.changeBPM && sec.bpm != null) ? sec.bpm : Conductor.bpm;
 
 		updateHeads();
 	}
