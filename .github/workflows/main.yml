@@ -66,6 +66,15 @@ jobs:
           chmod +x ./setup/unix.sh
           sh ./setup/unix.sh
 
+      - name: Build 32-bit LuaJIT
+        if: matrix.arch == '32'
+        run: |
+          git clone --depth 1 -b v2.1 https://github.com/LuaJIT/LuaJIT.git /tmp/luajit
+          make -C /tmp/luajit -j"$(nproc)" CC="gcc -m32" HOST_CC="gcc -m32" BUILDMODE=static
+          mkdir -p ~/haxelib/linc_luajit/git/lib/lua/lib/Linux
+          cp /tmp/luajit/src/libluajit.a ~/haxelib/linc_luajit/git/lib/lua/lib/Linux/libluajit.a
+          sed -i 's|<!-- <lib name=.*Linux/libluajit.a.*|            <lib name="${LINC_LUA_PATH}/lib/lua/lib/Linux/libluajit.a" if="HXCPP_M32" />|' ~/haxelib/linc_luajit/git/linc/linc_lua.xml
+
       - name: Skip SScript setup mode
         run: echo 'oy9:showMacroty8:loopCosti25y10:includeAllfg' >> ~/settings.cocoa
 
@@ -161,7 +170,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '11'
+          java-version: '17'
 
       - uses: android-actions/setup-android@v3
         with:
@@ -172,6 +181,11 @@ jobs:
         with:
           ndk-version: r21e
           add-to-path: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
 
       - uses: krdlab/setup-haxe@master
         with:
