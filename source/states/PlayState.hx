@@ -133,6 +133,7 @@ class PlayState extends MusicBeatState
 	private var renderPrevMusicOnComplete:Void->Void = null;
 	private var renderStopAfterDraw:Bool = false;
 	private var renderFrameReady:Bool = false;
+	private var renderPostListener:Null<lime.graphics.RenderContext->Void> = null;
 	private function get_isRendering():Bool return renderActive;
 	#end
 
@@ -611,7 +612,9 @@ class PlayState extends MusicBeatState
 				catch (e:Dynamic)
 				{
 					trace('NoteForge cache failed: $e');
+					#if (LUA_ALLOWED || HSCRIPT_ALLOWED)
 					addTextToDebug('NoteForge failed; falling back to standard notes: $e', FlxColor.RED);
+					#end
 					noteForge = null;
 					if (adr.noteforge.NoteForge.stash != null)
 						adr.noteforge.NoteForge.giveBack(SONG);
@@ -624,7 +627,9 @@ class PlayState extends MusicBeatState
 						catch (restoreError:Dynamic)
 						{
 							trace('NoteForge fallback could not restore standard notes: $restoreError');
+							#if (LUA_ALLOWED || HSCRIPT_ALLOWED)
 							addTextToDebug('NoteForge fallback could not restore standard notes: $restoreError', FlxColor.RED);
+							#end
 						}
 					}
 				}
@@ -641,7 +646,9 @@ class PlayState extends MusicBeatState
 				try SONG = Song.restoreStrippedNotes(SONG) catch (e:Dynamic)
 				{
 					trace('Could not restore chart notes after disabling NoteForge: $e');
+					#if (LUA_ALLOWED || HSCRIPT_ALLOWED)
 					addTextToDebug('Could not restore chart notes after disabling NoteForge: $e', FlxColor.RED);
+					#end
 				}
 			}
 		}
@@ -2161,11 +2168,13 @@ class PlayState extends MusicBeatState
 			FlxG.drawFramerate = renderFPS;
 			FlxG.autoPause = false;
 			renderActive = true;
+			attachRenderPostListener();
 			trace('[ADR Video Renderer] Started at ' + renderFPS + ' FPS; bitrate ' + ClientPrefs.data.videoRenderBitrate + ' Mbps');
 		}
 		catch(e:Dynamic)
 		{
 			trace('[ADR Video Renderer] Could not start: ' + Std.string(e));
+			detachRenderPostListener();
 			if(FFMpeg.instance != null) FFMpeg.instance.destroy();
 			FFMpeg.instance = null;
 			FlxG.fixedTimestep = renderPrevFixedTimestep;
@@ -2210,6 +2219,26 @@ class PlayState extends MusicBeatState
 		return null;
 	}
 
+	private function attachRenderPostListener():Void
+	{
+		if(renderPostListener != null) return;
+		renderPostListener = function(_:lime.graphics.RenderContext)
+		{
+			if(!renderActive || !renderFrameReady) return;
+			renderFrameReady = false;
+			captureRenderFrame();
+			if(renderActive && renderStopAfterDraw) stopGameRenderer();
+		};
+		FlxG.stage.application.window.onRender.add(renderPostListener);
+	}
+
+	private function detachRenderPostListener():Void
+	{
+		if(renderPostListener == null) return;
+		try FlxG.stage.application.window.onRender.remove(renderPostListener) catch(e:Dynamic) {}
+		renderPostListener = null;
+	}
+
 	private function captureRenderFrame():Void
 	{
 		if(!renderActive || FFMpeg.instance == null) return;
@@ -2227,6 +2256,7 @@ class PlayState extends MusicBeatState
 	private function stopGameRenderer():Void
 	{
 		if(!renderActive && FFMpeg.instance == null) return;
+		detachRenderPostListener();
 		renderActive = false;
 		var writtenFrames:Int = FFMpeg.instance != null ? FFMpeg.instance.framesWritten : 0;
 		try
@@ -2253,19 +2283,6 @@ class PlayState extends MusicBeatState
 		trace('[ADR Video Renderer] Finalized (' + writtenFrames + ' frames at ' + renderFPS + ' FPS).');
 	}
 	#end
-
-	override public function draw():Void
-	{
-		super.draw();
-		#if desktop
-		if(renderActive && renderFrameReady)
-		{
-			renderFrameReady = false;
-			captureRenderFrame();
-			if(renderActive && renderStopAfterDraw) stopGameRenderer();
-		}
-		#end
-	}
 
 	override public function update(elapsed:Float)
 	{

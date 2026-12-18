@@ -9,6 +9,9 @@ import lime.math.Rectangle;
 import lime.ui.Window;
 import sys.FileSystem;
 import sys.io.Process;
+import sys.thread.Lock;
+import sys.thread.Mutex;
+import sys.thread.Thread;
 
 import states.PlayState;
 
@@ -27,6 +30,17 @@ class FFMpeg
 	var process:Process;
 	var outputPath:String;
 	public var framesWritten:Int = 0;
+
+	// Frames are written to FFmpeg on a worker thread so a busy encoder or pipe
+	// does not block the game loop and cause stutter during rendering.
+	static inline var MAX_QUEUED_FRAMES:Int = 4;
+	var writeThread:Thread;
+	var writeMutex:Mutex;
+	var writeSignal:Lock;
+	var writeFinished:Lock;
+	var writeQueue:Array<Bytes> = [];
+	var writingDone:Bool = false;
+	var writeError:Dynamic = null;
 
 	// Pre-decoded song loudness, sampled from the audio files before rendering.
 	// Used to drive the visualizer in sync with the simulated song position.
@@ -153,6 +167,7 @@ class FFMpeg
 		}
 
 		args = args.concat([
+			'-threads', '4',
 			'-c:v', 'libx264',
 			'-preset', 'veryfast',
 			'-b:v', bitrate,
@@ -165,7 +180,51 @@ class FFMpeg
 
 		framesWritten = 0;
 		process = new Process(executable, args);
+		writeQueue = [];
+		writingDone = false;
+		writeError = null;
+		writeMutex = new Mutex();
+		writeSignal = new Lock();
+		writeFinished = new Lock();
+		writeThread = Thread.create(writerLoop);
 		FlxG.autoPause = false;
+	}
+
+	private function writerLoop():Void
+	{
+		while(true)
+		{
+			var frame:Bytes = null;
+			var done:Bool = false;
+			writeMutex.acquire();
+			if(writeQueue.length > 0)
+				frame = writeQueue.shift();
+			else if(writingDone)
+				done = true;
+			var failed:Bool = writeError != null;
+			writeMutex.release();
+
+			if(frame != null)
+			{
+				if(!failed && process != null && process.stdin != null)
+				{
+					try
+					{
+						process.stdin.write(frame);
+					}
+					catch(e:Dynamic)
+					{
+						writeMutex.acquire();
+						if(writeError == null) writeError = e;
+						writeMutex.release();
+					}
+				}
+				continue;
+			}
+			if(done) break;
+			writeSignal.wait();
+		}
+		writeFinished.release();
 	}
 
 	private function loadEnvelope(audioFiles:Array<String>, audioStart:Float):Void
@@ -291,12 +350,44 @@ class FFMpeg
 		if (bytes == null || bytes.length <= 0)
 			throw 'The captured frame was empty.';
 
-		process.stdin.write(bytes);
+		writeMutex.acquire();
+		while(writeQueue.length >= MAX_QUEUED_FRAMES)
+		{
+			if(writeError != null)
+			{
+				var err:Dynamic = writeError;
+				writeMutex.release();
+				throw 'FFmpeg stopped accepting frames: ' + Std.string(err);
+			}
+			writeMutex.release();
+			Sys.sleep(0.001);
+			writeMutex.acquire();
+		}
+		if(writeError != null)
+		{
+			var err:Dynamic = writeError;
+			writeMutex.release();
+			throw 'FFmpeg stopped accepting frames: ' + Std.string(err);
+		}
+		writeQueue.push(bytes);
+		writeMutex.release();
+		writeSignal.release();
 		framesWritten++;
 	}
 
 	public function destroy():Void
 	{
+		if (writeThread != null)
+		{
+			writeMutex.acquire();
+			writingDone = true;
+			writeMutex.release();
+			writeSignal.release();
+			writeFinished.wait();
+			writeThread = null;
+		}
+		writeQueue = [];
+
 		if (process != null)
 		{
 			try
