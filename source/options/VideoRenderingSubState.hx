@@ -9,7 +9,7 @@ class VideoRenderingSubState extends BaseOptionsMenu
 
 		#if desktop
 		addOption(new Option('Game Renderer',
-			'Records a silent MP4 at 1x playback speed. Heavy sections render more slowly in real time so every frame is preserved. Desktop only; FFmpeg must be installed and available on PATH.',
+			'Records an MP4 with the song audio at 1x playback speed. Heavy sections render more slowly in real time so every frame is preserved. Desktop only; FFmpeg must be installed and available on PATH.',
 			'gameRenderer', BOOL));
 
 		var fps:Option = new Option('Record FPS',

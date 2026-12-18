@@ -82,8 +82,8 @@ import objects.HealthIcon;
 import objects.AttachedSprite;
 import objects.Character;
 
-// 1.0.4 moved Prompt into the editors content package
-import states.editors.content.Prompt;
+// ADR: chart editor prompts use the Psych 0.7.3 panel and FlxButton style.
+import states.editors.content.LegacyPrompt;
 
 @:access(flixel.sound.FlxSound._sound)
 @:access(openfl.media.Sound.__buffer)
@@ -624,7 +624,7 @@ class ChartingState extends MusicBeatState implements IFlxUIState
 		});
 
 		var reloadSongJson:FlxButton = new FlxButton(reloadSong.x, saveButton.y + 30, "Reload JSON", function() {
-			openSubState(new Prompt('This action will clear current progress.\n\nProceed?', function() {
+			openSubState(new LegacyPrompt('This action will clear current progress.\n\nProceed?', function() {
 				loadJson(_song.song.toLowerCase());
 			}));
 		});
@@ -654,13 +654,13 @@ class ChartingState extends MusicBeatState implements IFlxUIState
 		});
 
 		var clear_events:FlxButton = new FlxButton(320, 310, 'Clear events', function() {
-			openSubState(new Prompt('This action will clear current progress.\n\nProceed?', clearEvents));
+			openSubState(new LegacyPrompt('This action will clear current progress.\n\nProceed?', clearEvents));
 		});
 		clear_events.color = FlxColor.RED;
 		clear_events.label.color = FlxColor.WHITE;
 
 		var clear_notes:FlxButton = new FlxButton(320, clear_events.y + 30, 'Clear notes', function() {
-			openSubState(new Prompt('This action will clear current progress.\n\nProceed?', function() {
+			openSubState(new LegacyPrompt('This action will clear current progress.\n\nProceed?', function() {
 				pendingSpamCount = 0;
 				pendingSpamSection = -1;
 				pendingSpamSpacingDecay = 1.0;
@@ -4709,7 +4709,7 @@ class ChartingState extends MusicBeatState implements IFlxUIState
 			return;
 		}
 		if (_song.events != null && _song.events.length > 1) _song.events.sort(sortByTime);
-		openSubState(new Prompt(
+		openSubState(new LegacyPrompt(
 			'Save chart?\n\nYes = Binary + split\nCancel = JSON + split',
 			function() chooseSplitSavePath(true),
 			function() chooseSplitSavePath(false),
@@ -4820,7 +4820,7 @@ class ChartingState extends MusicBeatState implements IFlxUIState
 		{
 			splitSavePromptOpen = true;
 			var label:String = job.checkpointLabel;
-			openSubState(new Prompt(
+			openSubState(new LegacyPrompt(
 				'This part is at ' + label + '.\n\nSave this part now, or continue to the next size limit?',
 				function() { job.respondToCheckpoint(true); splitSavePromptOpen = false; },
 				function() { job.respondToCheckpoint(false); splitSavePromptOpen = false; },

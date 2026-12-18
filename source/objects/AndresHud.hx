@@ -68,7 +68,7 @@ class AndresHud extends FlxSpriteGroup
 			var label:FlxText = new FlxText(0, 0, 0, '0', FONT_SIZE);
 			label.wordWrap = false;
 			label.autoSize = true;
-			label.setFormat(Paths.font('vcr.ttf'), FONT_SIZE, FlxColor.WHITE, CENTER,
+			label.setFormat(Paths.font('FredokaOne-Regular.ttf'), FONT_SIZE, FlxColor.WHITE, CENTER,
 				FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
 			label.borderSize = 1;
 			label.scrollFactor.set();

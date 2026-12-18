@@ -38,7 +38,7 @@ class FPSCounter extends Sprite
 		#if sys
 		try
 		{
-			var font:Font = Font.fromFile(backend.Paths.font('fps.ttf'));
+			var font:Font = Font.fromFile(backend.Paths.font('FredokaOne-Regular.ttf'));
 			if (font != null)
 			{
 				fontLoaded = true;
@@ -114,15 +114,20 @@ class FPSCounter extends Sprite
 	public dynamic function updateText():Void
 	{
 		var fpsLine:String = 'FPS: ' + currentFPS;
+		var renderingMode:Bool = false;
 		#if desktop
 		if (PlayState.instance != null && PlayState.instance.isRendering)
+		{
 			fpsLine = 'FPS: ' + PlayState.instance.renderFPS + ' (RENDERING MODE)';
+			renderingMode = true;
+		}
 		#end
 		fpsText.text = fpsLine;
 		updateMemoryText();
 		if (fontLoaded)
 		{
-			if (currentFPS >= 60) fpsText.textColor = 0xFFFFFF;
+			// Keep the render FPS text white; only show the FPS colors when not rendering.
+			if (renderingMode || currentFPS >= 60) fpsText.textColor = 0xFFFFFF;
 			else if (currentFPS >= 30) fpsText.textColor = 0xFFFF00 + Std.int(255 * ((currentFPS - 30) / 30));
 			else if (currentFPS >= 15) fpsText.textColor = 0xFF0000 + (Std.int(255 * ((currentFPS - 15) / 15)) << 8);
 			else fpsText.textColor = 0xFF0000;

@@ -12,6 +12,7 @@ class OptionsState extends MusicBeatState
 		'Graphics',
 		'Visuals',
 		'Gameplay',
+		'AndreHud',
 		'Optimizations'
 		#if desktop
 		, 'Video Rendering'
@@ -36,6 +37,8 @@ class OptionsState extends MusicBeatState
 				openSubState(new options.VisualsSettingsSubState());
 			case 'Gameplay':
 				openSubState(new options.GameplaySettingsSubState());
+			case 'AndreHud':
+				openSubState(new options.AndresHudSubState());
 			case 'Optimizations':
 				openSubState(new options.OptimizationsSubState());
 			#if desktop

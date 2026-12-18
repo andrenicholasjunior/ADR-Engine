@@ -84,6 +84,8 @@ import adr.noteforge.NoteForgeConfig;
 
 	// Runtime mirrors for NoteForge JSON settings. Tuning values are loaded from noteforge-settings.json; only the master switch and statistics toggle remain in the in-game menu.
 	public var enableNoteForge:Bool = true;
+	public var enableAndresHud:Bool = true;
+	public var enableAndresVisualizer:Bool = true;
 	public var noteForgeDenseOptimizer:Bool = true;
 	public var charsAndBG:Bool = true;
 	public var showNoteStats:Bool = false;

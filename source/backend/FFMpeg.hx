@@ -28,6 +28,15 @@ class FFMpeg
 	var outputPath:String;
 	public var framesWritten:Int = 0;
 
+	// Pre-decoded song loudness, sampled from the audio files before rendering.
+	// Used to drive the visualizer in sync with the simulated song position.
+	static inline var ENVELOPE_RATE:Int = 8000;
+	public var envelopeStep:Float = 0.01;
+	public var envelopeLeft:Array<Float> = [];
+	public var envelopeRight:Array<Float> = [];
+	// Length of the rendered song audio in seconds (0 when no audio was found).
+	public var audioDuration:Float = 0;
+
 	public function new() {}
 
 	public function init():Void
@@ -49,7 +58,7 @@ class FFMpeg
 		buffer = new Rectangle(0, 0, window.width, window.height);
 	}
 
-	public function setup(testMode:Bool = false):Void
+	public function setup(testMode:Bool = false, ?audioFiles:Array<String>, audioStart:Float = 0):Void
 	{
 		var executable:String = #if windows "ffmpeg.exe" #else "ffmpeg" #end;
 
@@ -75,6 +84,18 @@ class FFMpeg
 		var bitrate:String = Std.string(Math.round(bitrateMbps * 100.0) / 100.0) + 'M';
 		var bufferSize:String = Std.string(Math.round(bitrateMbps * 200.0) / 100.0) + 'M';
 
+		var validFiles:Array<String> = [];
+		if(audioFiles != null)
+			for(path in audioFiles)
+				if(path != null && path.length > 0 && FileSystem.exists(path))
+					validFiles.push(path);
+
+		if(audioStart < 0) audioStart = 0;
+
+		// Decode a low-rate loudness envelope so the visualizer can react to the song
+		// while the game's own audio is muted for the render.
+		loadEnvelope(validFiles, audioStart);
+
 		var args:Array<String> = [
 			'-y',
 			'-loglevel', 'error',
@@ -83,8 +104,55 @@ class FFMpeg
 			'-pix_fmt', 'rgba',
 			'-s', window.width + 'x' + window.height,
 			'-framerate', Std.string(fps),
-			'-i', '-',
-			'-an',
+			'-i', '-'
+		];
+
+		if(validFiles.length > 0)
+		{
+			for(path in validFiles)
+			{
+				if(audioStart > 0)
+				{
+					args.push('-ss');
+					args.push(Std.string(audioStart));
+				}
+				args.push('-i');
+				args.push(path);
+			}
+
+			if(validFiles.length == 1)
+			{
+				args.push('-map');
+				args.push('0:v:0');
+				args.push('-map');
+				args.push('1:a:0');
+				args.push('-af');
+				args.push('apad');
+			}
+			else
+			{
+				var filterInputs:String = '';
+				for(i in 0...validFiles.length)
+					filterInputs += '[' + (i + 1) + ':a:0]';
+				args.push('-filter_complex');
+				args.push(filterInputs + 'amix=inputs=' + validFiles.length + ':normalize=0:dropout_transition=0,apad[aout]');
+				args.push('-map');
+				args.push('0:v:0');
+				args.push('-map');
+				args.push('[aout]');
+			}
+			args.push('-c:a');
+			args.push('aac');
+			args.push('-b:a');
+			args.push('192k');
+			args.push('-shortest');
+		}
+		else
+		{
+			args.push('-an');
+		}
+
+		args = args.concat([
 			'-c:v', 'libx264',
 			'-preset', 'veryfast',
 			'-b:v', bitrate,
@@ -93,11 +161,119 @@ class FFMpeg
 			'-pix_fmt', 'yuv420p',
 			'-movflags', '+faststart',
 			outputPath + fileExts
-		];
+		]);
 
 		framesWritten = 0;
 		process = new Process(executable, args);
 		FlxG.autoPause = false;
+	}
+
+	private function loadEnvelope(audioFiles:Array<String>, audioStart:Float):Void
+	{
+		envelopeLeft = [];
+		envelopeRight = [];
+		audioDuration = 0;
+		if(audioFiles == null || audioFiles.length == 0) return;
+
+		try
+		{
+			var executable:String = #if windows "ffmpeg.exe" #else "ffmpeg" #end;
+			var args:Array<String> = ['-v', 'error', '-nostats'];
+			for(path in audioFiles)
+			{
+				if(audioStart > 0)
+				{
+					args.push('-ss');
+					args.push(Std.string(audioStart));
+				}
+				args.push('-i');
+				args.push(path);
+			}
+
+			if(audioFiles.length == 1)
+			{
+				args.push('-map');
+				args.push('0:a:0');
+			}
+			else
+			{
+				var filterInputs:String = '';
+				for(i in 0...audioFiles.length)
+					filterInputs += '[' + i + ':a:0]';
+				args.push('-filter_complex');
+				args.push(filterInputs + 'amix=inputs=' + audioFiles.length + ':normalize=0:dropout_transition=0[mix]');
+				args.push('-map');
+				args.push('[mix]');
+			}
+			args.push('-ac');
+			args.push('2');
+			args.push('-ar');
+			args.push(Std.string(ENVELOPE_RATE));
+			args.push('-f');
+			args.push('s16le');
+			args.push('-');
+
+			var proc:Process = new Process(executable, args);
+			var raw:Bytes = proc.stdout.readAll();
+			proc.close();
+
+			if(raw == null || raw.length < 4) return;
+
+			var windowSamples:Int = Std.int(Math.max(1, Math.round(ENVELOPE_RATE * envelopeStep)));
+			var totalFrames:Int = Std.int(raw.length / 4);
+			var windowCount:Int = Std.int(Math.ceil(totalFrames / windowSamples));
+			var left:Array<Float> = [];
+			var right:Array<Float> = [];
+			var pos:Int = 0;
+			for(w in 0...windowCount)
+			{
+				var startFrame:Int = w * windowSamples;
+				var endFrame:Int = Std.int(Math.min(totalFrames, startFrame + windowSamples));
+				var peakL:Int = 0;
+				var peakR:Int = 0;
+				for(f in startFrame...endFrame)
+				{
+					var l:Int = raw.get(pos) | (raw.get(pos + 1) << 8);
+					if(l >= 32768) l -= 65536;
+					var r:Int = raw.get(pos + 2) | (raw.get(pos + 3) << 8);
+					if(r >= 32768) r -= 65536;
+					var al:Int = l < 0 ? -l : l;
+					var ar:Int = r < 0 ? -r : r;
+					if(al > peakL) peakL = al;
+					if(ar > peakR) peakR = ar;
+					pos += 4;
+				}
+				left.push(Math.min(1, peakL / 32768));
+				right.push(Math.min(1, peakR / 32768));
+			}
+			envelopeLeft = left;
+			envelopeRight = right;
+			audioDuration = windowCount * envelopeStep;
+		}
+		catch(e:Dynamic)
+		{
+			envelopeLeft = [];
+			envelopeRight = [];
+			audioDuration = 0;
+		}
+	}
+
+	public function sampleEnvelopeLeft(timeSeconds:Float):Float
+	{
+		return sampleEnvelope(envelopeLeft, timeSeconds);
+	}
+
+	public function sampleEnvelopeRight(timeSeconds:Float):Float
+	{
+		return sampleEnvelope(envelopeRight, timeSeconds);
+	}
+
+	private function sampleEnvelope(envelope:Array<Float>, timeSeconds:Float):Float
+	{
+		if(envelope == null || envelope.length == 0) return 0;
+		var idx:Int = Std.int(timeSeconds / envelopeStep);
+		if(idx < 0 || idx >= envelope.length) return 0;
+		return envelope[idx];
 	}
 
 	public function pipeFrame():Void

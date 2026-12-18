@@ -243,6 +243,8 @@ class PlayState extends MusicBeatState
 	public var camHUD:FlxCamera;
 	public var camGame:FlxCamera;
 	public var camOther:FlxCamera;
+	// Dedicated camera for the Andres HUD and visualizer so camHUD events/shaders never affect them.
+	public var camOverlay:FlxCamera;
 	public var cameraSpeed:Float = 1;
 
 	public var songScore:Float = 0;
@@ -264,6 +266,8 @@ class PlayState extends MusicBeatState
 
 	// Native Andres Hud (built from andreshud.lua, no Lua script needed).
 	public var andresHud:AndresHud;
+	public var andresVisualizer:AndresVisualizer;
+	public var mobileControls:MobileControls = null;
 	private var hudOpponentNpsTimes:Array<Float> = [];
 	private var hudPlayerNpsTimes:Array<Float> = [];
 	private var hudOpponentNPS:Float = 0;
@@ -373,11 +377,14 @@ class PlayState extends MusicBeatState
 		camGame = initPsychCamera();
 		camHUD = new FlxCamera();
 		camOther = new FlxCamera();
+		camOverlay = new FlxCamera();
 		camHUD.bgColor.alpha = 0;
 		camOther.bgColor.alpha = 0;
+		camOverlay.bgColor.alpha = 0;
 
 		FlxG.cameras.add(camHUD, false);
 		FlxG.cameras.add(camOther, false);
+		FlxG.cameras.add(camOverlay, false);
 
 		persistentUpdate = true;
 		persistentDraw = true;
@@ -693,8 +700,20 @@ class PlayState extends MusicBeatState
 		scoreTxt.visible = !ClientPrefs.data.hideHud;
 		uiGroup.add(scoreTxt);
 		andresHud = new AndresHud();
-		andresHud.cameras = [camHUD];
+		andresHud.cameras = [camOverlay];
 		add(andresHud);
+		if(ClientPrefs.data.enableAndresVisualizer)
+		{
+			andresVisualizer = new AndresVisualizer();
+			andresVisualizer.cameras = [camOverlay];
+			add(andresVisualizer);
+		}
+		#if mobile
+		// Mobile builds have no keyboard, so use on-screen buttons for the notes and pause.
+		mobileControls = new MobileControls();
+		mobileControls.cameras = [camOverlay];
+		add(mobileControls);
+		#end
 		#if cpp
 		if(noteForge != null) maxScore = noteForge.store.chartNoteCount * 350;
 		#end
@@ -1414,7 +1433,8 @@ class PlayState extends MusicBeatState
 			gameplayInfoRefresh = 1;
 			updateScoreText();
 		}
-		andresHud.visible = !legacyHud;
+		andresHud.visible = ClientPrefs.data.enableAndresHud;
+		if(andresVisualizer != null) andresVisualizer.visible = ClientPrefs.data.enableAndresVisualizer;
 		if(botplayTxt != null) botplayTxt.visible = cpuControlled && !ClientPrefs.data.hideHud;
 		var showTime:Bool = ClientPrefs.data.timeBarType != 'Disabled';
 		if(timeTxt != null) timeTxt.visible = showTime && !ClientPrefs.data.hideHud && !endingSong;
@@ -1426,8 +1446,6 @@ class PlayState extends MusicBeatState
 			if(gameplayInfoText.visible != showInfo) gameplayInfoText.visible = showInfo;
 			if(showInfo) refreshGameplayInfo();
 		}
-
-		if(legacyHud) return;
 
 		andresHud.setBotplayMode(cpuControlled);
 		andresHud.setHudY(cpuControlled ? 10 : Math.max(10, FlxG.height - 80));
@@ -2130,7 +2148,8 @@ class PlayState extends MusicBeatState
 		{
 			if(FFMpeg.instance == null) FFMpeg.instance = new FFMpeg();
 			FFMpeg.instance.init();
-			FFMpeg.instance.setup();
+			var audioStart:Float = Math.max(0, startOnTime - 500) / 1000.0;
+			FFMpeg.instance.setup(false, getRenderAudioFiles(), audioStart);
 			FlxG.sound.muted = true;
 			FlxG.sound.muteKeys = null;
 			if(FlxG.sound.music != null) FlxG.sound.music.onComplete = null;
@@ -2161,6 +2180,34 @@ class PlayState extends MusicBeatState
 			renderPrevMusicOnComplete = null;
 			renderActive = false;
 		}
+	}
+
+	private function getRenderAudioFiles():Array<String>
+	{
+		var files:Array<String> = [];
+		if(SONG == null) return files;
+		var songPath:String = Paths.formatToSongPath(SONG.song);
+		var instPath:String = resolveRenderAudioFile(songPath + '/Inst.ogg');
+		if(instPath != null) files.push(instPath);
+		if(SONG.needsVoices)
+		{
+			var playerSuffix:String = (boyfriend == null || boyfriend.vocalsFile == null || boyfriend.vocalsFile.length < 1) ? 'Player' : boyfriend.vocalsFile;
+			var playerPath:String = resolveRenderAudioFile(songPath + '/Voices-' + playerSuffix + '.ogg');
+			if(playerPath == null) playerPath = resolveRenderAudioFile(songPath + '/Voices.ogg');
+			if(playerPath != null) files.push(playerPath);
+
+			var oppSuffix:String = (dad == null || dad.vocalsFile == null || dad.vocalsFile.length < 1) ? 'Opponent' : dad.vocalsFile;
+			var oppPath:String = resolveRenderAudioFile(songPath + '/Voices-' + oppSuffix + '.ogg');
+			if(oppPath != null) files.push(oppPath);
+		}
+		return files;
+	}
+
+	private static function resolveRenderAudioFile(relativePath:String):String
+	{
+		var path:String = Paths.getPath(relativePath, null, 'songs');
+		if(path != null && sys.FileSystem.exists(path)) return path;
+		return null;
 	}
 
 	private function captureRenderFrame():Void
@@ -2237,6 +2284,20 @@ class PlayState extends MusicBeatState
 		else FlxG.camera.followLerp = 0;
 		callOnScripts('onUpdate', [elapsed]);
 
+		#if desktop
+		if(andresVisualizer != null)
+		{
+			if(renderActive && FFMpeg.instance != null)
+			{
+				var renderTime:Float = renderFPS > 0 ? FFMpeg.instance.framesWritten / renderFPS : 0;
+				andresVisualizer.useOverrideAmplitude = true;
+				andresVisualizer.overrideAmplitudeLeft = FFMpeg.instance.sampleEnvelopeLeft(renderTime);
+				andresVisualizer.overrideAmplitudeRight = FFMpeg.instance.sampleEnvelopeRight(renderTime);
+			}
+			else andresVisualizer.useOverrideAmplitude = false;
+		}
+		#end
+
 		super.update(elapsed);
 		VisualsRuntime.update(this, Conductor.songPosition / 1000);
 		#if cpp
@@ -2261,7 +2322,7 @@ class PlayState extends MusicBeatState
 			botplayTxt.alpha = 1 - Math.sin((Math.PI * botplaySine) / 180);
 		}
 
-		if (controls.PAUSE && startedCountdown && canPause #if desktop && !renderActive #end)
+		if ((controls.PAUSE || (mobileControls != null && mobileControls.pausePressed)) && startedCountdown && canPause #if desktop && !renderActive #end)
 		{
 			var ret:Dynamic = callOnScripts('onPause', null, true);
 			if(ret != LuaUtils.Function_Stop) {
@@ -2457,8 +2518,19 @@ class PlayState extends MusicBeatState
 		#if desktop
 		if(renderActive)
 		{
-			if(!endingSong && !startingSong && updateTime && songLength > 0 && Conductor.songPosition >= songLength)
-				finishSong();
+			if(!endingSong && !startingSong && updateTime)
+			{
+				var renderTime:Float = renderFPS > 0 && FFMpeg.instance != null ? FFMpeg.instance.framesWritten / renderFPS : 0;
+				var audioDuration:Float = FFMpeg.instance != null ? FFMpeg.instance.audioDuration : 0;
+				// End the render when the rendered song audio ends; fall back to the song length when there is no audio.
+				var audioDone:Bool = audioDuration > 0 && renderTime >= audioDuration;
+				if(audioDone || (audioDuration <= 0 && songLength > 0 && Conductor.songPosition >= songLength))
+				{
+					finishSong(true);
+					// Always close the renderer at the end of the audio, even if endSong stops for another reason.
+					if(renderActive) renderStopAfterDraw = true;
+				}
+			}
 			if(FlxG.game != null) @:privateAccess FlxG.game._accumulator = FlxG.game._stepMS;
 			renderFrameReady = true;
 		}
@@ -3585,9 +3657,10 @@ class PlayState extends MusicBeatState
 		var holdArray:Array<Bool> = [];
 		var pressArray:Array<Bool> = [];
 		var releaseArray:Array<Bool> = [];
-		for (key in keysArray)
+		for (i in 0...keysArray.length)
 		{
-			holdArray.push(controls.pressed(key));
+			var key:String = keysArray[i];
+			holdArray.push(controls.pressed(key) || (mobileControls != null && mobileControls.isHeld(i)));
 			pressArray.push(controls.justPressed(key));
 			releaseArray.push(controls.justReleased(key));
 		}
@@ -3597,6 +3670,17 @@ class PlayState extends MusicBeatState
 			for (i in 0...pressArray.length)
 				if(pressArray[i] && strumsBlocked[i] != true)
 					keyPressed(i);
+
+		// Touch buttons on mobile builds use the same hit and release code as keys.
+		if(mobileControls != null)
+		{
+			for (i in 0...keysArray.length)
+				if(mobileControls.wasPressed(i) && strumsBlocked[i] != true)
+					keyPressed(i);
+			for (i in 0...keysArray.length)
+				if(mobileControls.wasReleased(i))
+					keyReleased(i);
+		}
 
 		if (startedCountdown && !inCutscene && !boyfriend.stunned && generatedMusic)
 		{
