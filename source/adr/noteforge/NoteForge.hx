@@ -376,7 +376,6 @@ class NoteForge
 		layer.nearY = down ? FlxG.height : 0;
 		layer.pxPerMs = Math.max(0.001, Math.abs(game.songSpeed) * 0.45);
 		layer.skipPx = Math.max(0, ClientPrefs.data.noteDrawSkip);
-		layer.denseOptimizer = ClientPrefs.data.noteForgeDenseOptimizer;
 		layer.smooth = ClientPrefs.data.antialiasing;
 		layer.showOpponent = ClientPrefs.data.opponentStrums;
 		layer.setOpponentAlpha(middle ? 0.35 : 1);
