@@ -100,6 +100,10 @@ class TitleState extends MusicBeatState
 		#elseif CHARTING
 		MusicBeatState.switchState(new ChartingState());
 		#else
+		#if mobile
+		// Mobile builds have no keyboard, so skip the warning screen.
+		startIntro();
+		#else
 		if(FlxG.save.data.flashing == null && !FlashingState.leftState)
 		{
 			FlxTransitionableState.skipNextTransIn = true;
@@ -108,6 +112,7 @@ class TitleState extends MusicBeatState
 		}
 		else
 			startIntro();
+		#end
 		#end
 	}
 

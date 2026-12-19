@@ -115,7 +115,7 @@ class MainMenuState extends MusicBeatState
 		#end
 		#end
 
-		#if CHECK_FOR_UPDATES
+		#if (CHECK_FOR_UPDATES && !mobile)
 		if (showOutdatedWarning && ClientPrefs.data.checkForUpdates && substates.OutdatedSubState.updateVersion != psychEngineVersion) {
 			persistentUpdate = false;
 			showOutdatedWarning = false;

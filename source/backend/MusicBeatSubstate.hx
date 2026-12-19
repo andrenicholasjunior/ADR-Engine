@@ -1,11 +1,26 @@
 package backend;
 
 import flixel.FlxSubState;
+#if mobile
+import flixel.FlxG;
+import objects.MobileMenuControls;
+#end
+#if TOUCH_CONTROLS_ALLOWED
+import flixel.FlxCamera;
+import flixel.util.FlxDestroyUtil;
+import mobile.backend.MobileData;
+import mobile.objects.Hitbox;
+import mobile.objects.TouchPad;
+#end
 
 class MusicBeatSubstate extends FlxSubState
 {
+	public static var instance:MusicBeatSubstate;
+
 	public function new()
 	{
+		instance = this;
+		if(Controls.instance != null) Controls.instance.isInSubstate = true;
 		super();
 	}
 
@@ -24,6 +39,112 @@ class MusicBeatSubstate extends FlxSubState
 
 	inline function get_controls():Controls
 		return Controls.instance;
+
+	#if TOUCH_CONTROLS_ALLOWED
+	public var touchPad:TouchPad;
+	public var hitbox:Hitbox;
+	public var camControls:FlxCamera;
+	public var tpadCam:FlxCamera;
+
+	public function addTouchPad(DPad:String, Action:String)
+	{
+		MobileData.init();
+		touchPad = new TouchPad(DPad, Action);
+		add(touchPad);
+	}
+
+	public function removeTouchPad()
+	{
+		if (touchPad != null)
+		{
+			remove(touchPad);
+			touchPad = FlxDestroyUtil.destroy(touchPad);
+		}
+
+		if(tpadCam != null)
+		{
+			FlxG.cameras.remove(tpadCam);
+			tpadCam = FlxDestroyUtil.destroy(tpadCam);
+		}
+	}
+
+	public function addHitbox(defaultDrawTarget:Bool = false):Void
+	{
+		MobileData.init();
+		var extraMode = MobileData.extraActions.get(ClientPrefs.data.extraHints);
+		if(extraMode == null) extraMode = ExtraActions.NONE;
+
+		hitbox = new Hitbox(extraMode, MobileData.getButtonsColors());
+
+		camControls = new FlxCamera();
+		camControls.bgColor.alpha = 0;
+		FlxG.cameras.add(camControls, defaultDrawTarget);
+
+		hitbox.cameras = [camControls];
+		hitbox.visible = false;
+		add(hitbox);
+	}
+
+	public function removeHitbox()
+	{
+		if (hitbox != null)
+		{
+			remove(hitbox);
+			hitbox = FlxDestroyUtil.destroy(hitbox);
+			hitbox = null;
+		}
+
+		if(camControls != null)
+		{
+			FlxG.cameras.remove(camControls);
+			camControls = FlxDestroyUtil.destroy(camControls);
+		}
+	}
+
+	public function addTouchPadCamera(defaultDrawTarget:Bool = false):Void
+	{
+		if (touchPad != null)
+		{
+			tpadCam = new FlxCamera();
+			tpadCam.bgColor.alpha = 0;
+			FlxG.cameras.add(tpadCam, defaultDrawTarget);
+			touchPad.cameras = [tpadCam];
+		}
+	}
+	#end
+
+	override function destroy():Void
+	{
+		if(Controls.instance != null) Controls.instance.isInSubstate = false;
+		#if TOUCH_CONTROLS_ALLOWED
+		removeTouchPad();
+		removeHitbox();
+		#end
+		super.destroy();
+	}
+
+	override function create():Void
+	{
+		super.create();
+		#if mobile
+		if(isTouchMenuExcluded())
+		{
+			var camera = FlxG.cameras.list[FlxG.cameras.list.length - 1];
+			var menuControls:MobileMenuControls = new MobileMenuControls(camera);
+			menuControls.cameras = [camera];
+			add(menuControls);
+		}
+		#end
+	}
+
+	#if mobile
+	/** Substates that should not show menu buttons. */
+	function isTouchMenuExcluded():Bool
+	{
+		var className:String = Type.getClassName(Type.getClass(this));
+		return className == 'backend.CustomFadeTransition';
+	}
+	#end
 
 	override function update(elapsed:Float)
 	{

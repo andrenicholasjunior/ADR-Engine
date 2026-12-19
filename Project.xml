@@ -26,6 +26,8 @@
 	<define name="ACHIEVEMENTS_ALLOWED" />
 	<define name="DISCORD_ALLOWED" if="desktop" />
 	<define name="TRANSLATIONS_ALLOWED" />
+	<define name="TOUCH_CONTROLS_ALLOWED" if="mobile || web || debug" />
+	<haxedef name="SHARE_MOBILE_FILES" if="mobile" />
 	<define name="IRIS_DEBUG"/>
 	
 	<define name="MULTITHREADED_LOADING" /> <!-- UNCOMMENTING THIS LINE WILL ENABLE MULTITHREADED LOADING, WHICH IMPROVES LOADING TIMES, BUT APPARENTLY CAN FREEZE THE GAME ON SONG LOAD IN OLDER PCs? -->
@@ -66,6 +68,7 @@
 	<set name="BUILD_DIR" value="export/32bit" if="32bits" />
 
 	<classpath name="source" />
+	<java if="android" path="source/mobile/external/android/java" />
 
 	<!-- __________________________ Game Assets & Etc. __________________________ -->
 	
@@ -74,6 +77,7 @@
 
 	<!-- Assets -->
 	<assets path="assets/fonts" />
+	<assets path="assets/mobile"       rename="assets/shared/mobile" if="TOUCH_CONTROLS_ALLOWED" />
 	<assets path="assets/shared"        exclude="*.ogg" if="web"/>
 	<assets path="assets/shared"        exclude="*.mp3" unless="web"/>
 	<assets path="assets/embed"         exclude="*.ogg" if="web" embed="true"/>

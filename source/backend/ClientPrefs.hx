@@ -3,12 +3,22 @@ package backend;
 import flixel.util.FlxSave;
 import flixel.input.keyboard.FlxKey;
 import flixel.input.gamepad.FlxGamepadInputID;
+import mobile.input.MobileInputID;
 
 import states.TitleState;
 import adr.noteforge.NoteForgeConfig;
 
 // Add a variable here and it will get automatically saved
 @:structInit class SaveVariables {
+	// Mobile and mobile controls
+	public var extraHints:String = "NONE";
+	public var hitbox2:Bool = true;
+	public var dynamicColors:Bool = true;
+	public var controlsAlpha:Float = 0.6;
+	public var screensaver:Bool = false;
+	public var hitboxType:String = "Gradient";
+	public var storageType:String = "INTERNAL";
+
 	public var downScroll:Bool = false;
 	public var middleScroll:Bool = false;
 	public var opponentStrums:Bool = true;
@@ -176,6 +186,23 @@ class ClientPrefs {
 		'pause'			=> [START],
 		'reset'			=> [BACK]
 	];
+	public static var mobileBinds:Map<String, Array<MobileInputID>> = [
+		'note_up'		=> [HITBOX_UP],
+		'note_left'		=> [HITBOX_LEFT],
+		'note_down'		=> [HITBOX_DOWN],
+		'note_right'	=> [HITBOX_RIGHT],
+
+		'ui_up'			=> [UP],
+		'ui_left'		=> [LEFT],
+		'ui_down'		=> [DOWN],
+		'ui_right'		=> [RIGHT],
+
+		'accept'		=> [A],
+		'back'			=> [B],
+		'pause'			=> [P],
+		'reset'			=> [NONE]
+	];
+	public static var defaultMobileBinds:Map<String, Array<MobileInputID>> = null;
 	public static var defaultKeys:Map<String, Array<FlxKey>> = null;
 	public static var defaultButtons:Map<String, Array<FlxGamepadInputID>> = null;
 
@@ -190,20 +217,28 @@ class ClientPrefs {
 			for (button in gamepadBinds.keys())
 				if(defaultButtons.exists(button))
 					gamepadBinds.set(button, defaultButtons.get(button).copy());
+
+		if(controller != true && defaultMobileBinds != null)
+			for (button in mobileBinds.keys())
+				if(defaultMobileBinds.exists(button))
+					mobileBinds.set(button, defaultMobileBinds.get(button).copy());
 	}
 
 	public static function clearInvalidKeys(key:String)
 	{
 		var keyBind:Array<FlxKey> = keyBinds.get(key);
 		var gamepadBind:Array<FlxGamepadInputID> = gamepadBinds.get(key);
+		var mobileBind:Array<MobileInputID> = mobileBinds.get(key);
 		while(keyBind != null && keyBind.contains(NONE)) keyBind.remove(NONE);
 		while(gamepadBind != null && gamepadBind.contains(NONE)) gamepadBind.remove(NONE);
+		while(mobileBind != null && mobileBind.contains(NONE)) mobileBind.remove(NONE);
 	}
 
 	public static function loadDefaultKeys()
 	{
 		defaultKeys = keyBinds.copy();
 		defaultButtons = gamepadBinds.copy();
+		defaultMobileBinds = mobileBinds.copy();
 	}
 
 	public static function saveSettings() {
@@ -221,6 +256,7 @@ class ClientPrefs {
 		save.bind('controls_v3', CoolUtil.getSavePath());
 		save.data.keyboard = keyBinds;
 		save.data.gamepad = gamepadBinds;
+		save.data.mobile = mobileBinds;
 		save.flush();
 		FlxG.log.add("Settings saved!");
 	}
@@ -313,6 +349,12 @@ class ClientPrefs {
 				for (control => keys in loadedControls)
 					if(gamepadBinds.exists(control)) gamepadBinds.set(control, keys);
 			}
+			if(save.data.mobile != null)
+			{
+				var loadedMobile:Map<String, Array<MobileInputID>> = save.data.mobile;
+				for (control => keys in loadedMobile)
+					if(mobileBinds.exists(control)) mobileBinds.set(control, keys);
+			}
 			reloadVolumeKeys();
 		}
 	}
@@ -333,8 +375,9 @@ class ClientPrefs {
 	public static function toggleVolumeKeys(?turnOn:Bool = true)
 	{
 		final emptyArray = [];
-		FlxG.sound.muteKeys = turnOn ? TitleState.muteKeys : emptyArray;
-		FlxG.sound.volumeDownKeys = turnOn ? TitleState.volumeDownKeys : emptyArray;
-		FlxG.sound.volumeUpKeys = turnOn ? TitleState.volumeUpKeys : emptyArray;
+		final allow = turnOn && !Controls.instance.mobileC;
+		FlxG.sound.muteKeys = allow ? TitleState.muteKeys : emptyArray;
+		FlxG.sound.volumeDownKeys = allow ? TitleState.volumeDownKeys : emptyArray;
+		FlxG.sound.volumeUpKeys = allow ? TitleState.volumeUpKeys : emptyArray;
 	}
 }

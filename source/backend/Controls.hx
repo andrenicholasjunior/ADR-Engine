@@ -4,6 +4,14 @@ import flixel.input.gamepad.FlxGamepadButton;
 import flixel.input.gamepad.FlxGamepadInputID;
 import flixel.input.gamepad.mappings.FlxGamepadMapping;
 import flixel.input.keyboard.FlxKey;
+#if mobile
+import objects.MobileMenuControls;
+#end
+#if TOUCH_CONTROLS_ALLOWED
+import mobile.input.MobileInputID;
+import mobile.objects.Hitbox;
+import mobile.objects.TouchPad;
+#end
 
 class Controls
 {
@@ -85,10 +93,24 @@ class Controls
 	//Gamepad & Keyboard stuff
 	public var keyboardBinds:Map<String, Array<FlxKey>>;
 	public var gamepadBinds:Map<String, Array<FlxGamepadInputID>>;
+	#if TOUCH_CONTROLS_ALLOWED
+	public var mobileBinds:Map<String, Array<MobileInputID>>;
+	#end
 	public function justPressed(key:String)
 	{
 		var result:Bool = (FlxG.keys.anyJustPressed(keyboardBinds[key]) == true);
 		if(result) controllerMode = false;
+
+		#if mobile
+		if(MobileMenuControls.touchJustPressed(key)) return true;
+		#if android
+		if(key == 'back' && FlxG.android.justPressed.BACK) return true;
+		#end
+		#end
+		#if TOUCH_CONTROLS_ALLOWED
+		if(hitboxJustPressed(mobileBinds[key]) == true) return true;
+		if(touchPadJustPressed(mobileBinds[key]) == true) return true;
+		#end
 
 		return result || _myGamepadJustPressed(gamepadBinds[key]) == true;
 	}
@@ -98,6 +120,14 @@ class Controls
 		var result:Bool = (FlxG.keys.anyPressed(keyboardBinds[key]) == true);
 		if(result) controllerMode = false;
 
+		#if mobile
+		if(MobileMenuControls.touchPressed(key)) return true;
+		#end
+		#if TOUCH_CONTROLS_ALLOWED
+		if(hitboxPressed(mobileBinds[key]) == true) return true;
+		if(touchPadPressed(mobileBinds[key]) == true) return true;
+		#end
+
 		return result || _myGamepadPressed(gamepadBinds[key]) == true;
 	}
 
@@ -105,6 +135,14 @@ class Controls
 	{
 		var result:Bool = (FlxG.keys.anyJustReleased(keyboardBinds[key]) == true);
 		if(result) controllerMode = false;
+
+		#if mobile
+		if(MobileMenuControls.touchJustReleased(key)) return true;
+		#end
+		#if TOUCH_CONTROLS_ALLOWED
+		if(hitboxJustReleased(mobileBinds[key]) == true) return true;
+		if(touchPadJustReleased(mobileBinds[key]) == true) return true;
+		#end
 
 		return result || _myGamepadJustReleased(gamepadBinds[key]) == true;
 	}
@@ -156,11 +194,86 @@ class Controls
 		return false;
 	}
 
+	public var mobileC(get, never):Bool;
+	public var isInSubstate:Bool = false;
+	public var requestedInstance(get, never):Dynamic;
+
+	@:noCompletion
+	private function get_requestedInstance():Dynamic
+	{
+		if(isInSubstate && MusicBeatSubstate.instance != null)
+			return MusicBeatSubstate.instance;
+		return MusicBeatState.getState();
+	}
+
+	@:noCompletion
+	private function get_mobileC():Bool
+	{
+		#if TOUCH_CONTROLS_ALLOWED
+		return ClientPrefs.data.controlsAlpha >= 0.1;
+		#else
+		return false;
+		#end
+	}
+
+	#if TOUCH_CONTROLS_ALLOWED
+	private function touchPadPressed(keys:Array<MobileInputID>):Bool
+	{
+		var inst:Dynamic = requestedInstance;
+		if(keys != null && inst != null && inst.touchPad != null)
+			return inst.touchPad.anyPressed(keys) == true;
+		return false;
+	}
+
+	private function touchPadJustPressed(keys:Array<MobileInputID>):Bool
+	{
+		var inst:Dynamic = requestedInstance;
+		if(keys != null && inst != null && inst.touchPad != null)
+			return inst.touchPad.anyJustPressed(keys) == true;
+		return false;
+	}
+
+	private function touchPadJustReleased(keys:Array<MobileInputID>):Bool
+	{
+		var inst:Dynamic = requestedInstance;
+		if(keys != null && inst != null && inst.touchPad != null)
+			return inst.touchPad.anyJustReleased(keys) == true;
+		return false;
+	}
+
+	private function hitboxPressed(keys:Array<MobileInputID>):Bool
+	{
+		var inst:Dynamic = requestedInstance;
+		if(keys != null && inst != null && inst.hitbox != null)
+			return inst.hitbox.anyPressed(keys) == true;
+		return false;
+	}
+
+	private function hitboxJustPressed(keys:Array<MobileInputID>):Bool
+	{
+		var inst:Dynamic = requestedInstance;
+		if(keys != null && inst != null && inst.hitbox != null)
+			return inst.hitbox.anyJustPressed(keys) == true;
+		return false;
+	}
+
+	private function hitboxJustReleased(keys:Array<MobileInputID>):Bool
+	{
+		var inst:Dynamic = requestedInstance;
+		if(keys != null && inst != null && inst.hitbox != null)
+			return inst.hitbox.anyJustReleased(keys) == true;
+		return false;
+	}
+	#end
+
 	// IGNORE THESE
 	public static var instance:Controls;
 	public function new()
 	{
 		keyboardBinds = ClientPrefs.keyBinds;
 		gamepadBinds = ClientPrefs.gamepadBinds;
+		#if TOUCH_CONTROLS_ALLOWED
+		mobileBinds = ClientPrefs.mobileBinds;
+		#end
 	}
 }

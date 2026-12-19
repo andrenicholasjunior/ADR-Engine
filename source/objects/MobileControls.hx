@@ -1,10 +1,12 @@
 package objects;
 
 import backend.Paths;
+import flixel.FlxCamera;
 import flixel.FlxG;
 import flixel.FlxSprite;
 import flixel.group.FlxSpriteGroup;
 import flixel.input.touch.FlxTouch;
+import flixel.math.FlxPoint;
 import flixel.text.FlxText;
 import flixel.text.FlxText.FlxTextBorderStyle;
 import flixel.util.FlxColor;
@@ -29,13 +31,16 @@ class MobileControls extends FlxSpriteGroup
 	private var held:Array<Bool> = [];
 	private var pressFlags:Array<Bool> = [];
 	private var releaseFlags:Array<Bool> = [];
+	private var cam:FlxCamera;
+	private var touchPoint:FlxPoint = FlxPoint.get();
 
 	/** True for the frame the pause button is pressed. */
 	public var pausePressed:Bool = false;
 
-	public function new()
+	public function new(camera:FlxCamera)
 	{
 		super();
+		cam = camera;
 		scrollFactor.set();
 
 		var size:Int = Std.int(Math.max(84, Math.min(150, FlxG.height * 0.17)));
@@ -106,6 +111,12 @@ class MobileControls extends FlxSpriteGroup
 		return x >= spr.x && x <= spr.x + spr.width && y >= spr.y && y <= spr.y + spr.height;
 	}
 
+	private function isTouchInside(button:Int, touch:FlxTouch):Bool
+	{
+		touch.getScreenPosition(cam, touchPoint);
+		return isInside(button, touchPoint.x, touchPoint.y);
+	}
+
 	override public function update(elapsed:Float):Void
 	{
 		super.update(elapsed);
@@ -122,7 +133,7 @@ class MobileControls extends FlxSpriteGroup
 			var id:Int = touchIDs[i];
 			if (id == -1) continue;
 			var touch:FlxTouch = FlxG.touches.getByID(id);
-			if (touch == null || !touch.pressed || !isInside(i, touch.screenX, touch.screenY))
+			if (touch == null || !touch.pressed || !isTouchInside(i, touch))
 				touchIDs[i] = -1;
 		}
 
@@ -134,7 +145,7 @@ class MobileControls extends FlxSpriteGroup
 
 			for (i in 0...BUTTON_COUNT)
 			{
-				if (touchIDs[i] == -1 && isInside(i, touch.screenX, touch.screenY))
+				if (touchIDs[i] == -1 && isTouchInside(i, touch))
 				{
 					touchIDs[i] = touch.touchPointID;
 					break;
@@ -152,5 +163,12 @@ class MobileControls extends FlxSpriteGroup
 		}
 
 		pausePressed = pressFlags[PAUSE_BUTTON];
+	}
+
+	override public function destroy():Void
+	{
+		if (touchPoint != null)
+			touchPoint.put();
+		super.destroy();
 	}
 }

@@ -9,6 +9,9 @@ import backend.VisualsRuntime;
 import backend.Rating;
 #if desktop
 import backend.FFMpeg;
+#if TOUCH_CONTROLS_ALLOWED
+import mobile.objects.TouchButton;
+#end
 #end
 
 import flixel.FlxBasic;
@@ -268,7 +271,6 @@ class PlayState extends MusicBeatState
 	// Native Andres Hud (built from andreshud.lua, no Lua script needed).
 	public var andresHud:AndresHud;
 	public var andresVisualizer:AndresVisualizer;
-	public var mobileControls:MobileControls = null;
 	private var hudOpponentNpsTimes:Array<Float> = [];
 	private var hudPlayerNpsTimes:Array<Float> = [];
 	private var hudOpponentNPS:Float = 0;
@@ -715,11 +717,14 @@ class PlayState extends MusicBeatState
 			andresVisualizer.cameras = [camOverlay];
 			add(andresVisualizer);
 		}
-		#if mobile
-		// Mobile builds have no keyboard, so use on-screen buttons for the notes and pause.
-		mobileControls = new MobileControls();
-		mobileControls.cameras = [camOverlay];
-		add(mobileControls);
+		#if TOUCH_CONTROLS_ALLOWED
+		// PE Mobile touch controls: pause button pad and note hitbox.
+		addTouchPad('NONE', 'P');
+		addTouchPadCamera();
+		addHitbox();
+		hitbox.visible = true;
+		hitbox.onButtonDown.add(onHintPress);
+		hitbox.onButtonUp.add(onHintRelease);
 		#end
 		#if cpp
 		if(noteForge != null) maxScore = noteForge.store.chartNoteCount * 350;
@@ -2339,7 +2344,7 @@ class PlayState extends MusicBeatState
 			botplayTxt.alpha = 1 - Math.sin((Math.PI * botplaySine) / 180);
 		}
 
-		if ((controls.PAUSE || (mobileControls != null && mobileControls.pausePressed)) && startedCountdown && canPause #if desktop && !renderActive #end)
+		if ((controls.PAUSE #if TOUCH_CONTROLS_ALLOWED || (touchPad != null && touchPad.buttonP.justPressed) #end) && startedCountdown && canPause #if desktop && !renderActive #end)
 		{
 			var ret:Dynamic = callOnScripts('onPause', null, true);
 			if(ret != LuaUtils.Function_Stop) {
@@ -2535,13 +2540,16 @@ class PlayState extends MusicBeatState
 		#if desktop
 		if(renderActive)
 		{
-			if(!endingSong && !startingSong && updateTime)
+			// The render must end even when the time bar (updateTime) is disabled.
+			if(!endingSong && !startingSong)
 			{
 				var renderTime:Float = renderFPS > 0 && FFMpeg.instance != null ? FFMpeg.instance.framesWritten / renderFPS : 0;
 				var audioDuration:Float = FFMpeg.instance != null ? FFMpeg.instance.audioDuration : 0;
 				// End the render when the rendered song audio ends; fall back to the song length when there is no audio.
-				var audioDone:Bool = audioDuration > 0 && renderTime >= audioDuration;
-				if(audioDone || (audioDuration <= 0 && songLength > 0 && Conductor.songPosition >= songLength))
+				var hasAudio:Bool = audioDuration > 0 && !Math.isNaN(audioDuration);
+				var audioDone:Bool = hasAudio && renderTime >= audioDuration;
+				var songDone:Bool = songLength > 0 && !Math.isNaN(songLength) && Conductor.songPosition >= songLength;
+				if(audioDone || (!hasAudio && songDone))
 				{
 					finishSong(true);
 					// Always close the renderer at the end of the audio, even if endSong stops for another reason.
@@ -3667,6 +3675,24 @@ class PlayState extends MusicBeatState
 		return -1;
 	}
 
+	#if TOUCH_CONTROLS_ALLOWED
+	private function onHintPress(button:TouchButton):Void
+	{
+		var buttonCode:Int = (button.IDs[0].toString().startsWith('HITBOX')) ? button.IDs[1] : button.IDs[0];
+		callOnScripts('onHintPressPre', [buttonCode]);
+		if (button.justPressed) keyPressed(buttonCode);
+		callOnScripts('onHintPress', [buttonCode]);
+	}
+
+	private function onHintRelease(button:TouchButton):Void
+	{
+		var buttonCode:Int = (button.IDs[0].toString().startsWith('HITBOX')) ? button.IDs[1] : button.IDs[0];
+		callOnScripts('onHintReleasePre', [buttonCode]);
+		if(buttonCode > -1) keyReleased(buttonCode);
+		callOnScripts('onHintRelease', [buttonCode]);
+	}
+	#end
+
 	// Hold notes
 	private function keysCheck():Void
 	{
@@ -3677,7 +3703,7 @@ class PlayState extends MusicBeatState
 		for (i in 0...keysArray.length)
 		{
 			var key:String = keysArray[i];
-			holdArray.push(controls.pressed(key) || (mobileControls != null && mobileControls.isHeld(i)));
+			holdArray.push(controls.pressed(key));
 			pressArray.push(controls.justPressed(key));
 			releaseArray.push(controls.justReleased(key));
 		}
@@ -3687,17 +3713,6 @@ class PlayState extends MusicBeatState
 			for (i in 0...pressArray.length)
 				if(pressArray[i] && strumsBlocked[i] != true)
 					keyPressed(i);
-
-		// Touch buttons on mobile builds use the same hit and release code as keys.
-		if(mobileControls != null)
-		{
-			for (i in 0...keysArray.length)
-				if(mobileControls.wasPressed(i) && strumsBlocked[i] != true)
-					keyPressed(i);
-			for (i in 0...keysArray.length)
-				if(mobileControls.wasReleased(i))
-					keyReleased(i);
-		}
 
 		if (startedCountdown && !inCutscene && !boyfriend.stunned && generatedMusic)
 		{

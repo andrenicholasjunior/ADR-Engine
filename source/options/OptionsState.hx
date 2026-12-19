@@ -17,6 +17,9 @@ class OptionsState extends MusicBeatState
 		#if desktop
 		, 'Video Rendering'
 		#end
+		#if TOUCH_CONTROLS_ALLOWED
+		, 'Mobile Options'
+		#end
 		#if TRANSLATIONS_ALLOWED , 'Language' #end
 	];
 	private var grpOptions:FlxTypedGroup<Alphabet>;
@@ -41,6 +44,8 @@ class OptionsState extends MusicBeatState
 				openSubState(new options.AndresHudSubState());
 			case 'Optimizations':
 				openSubState(new options.OptimizationsSubState());
+			case 'Mobile Options':
+				openSubState(new mobile.options.MobileOptionsSubState());
 			#if desktop
 			case 'Video Rendering':
 				openSubState(new options.VideoRenderingSubState());
