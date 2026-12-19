@@ -9,9 +9,9 @@ import backend.VisualsRuntime;
 import backend.Rating;
 #if desktop
 import backend.FFMpeg;
+#end
 #if TOUCH_CONTROLS_ALLOWED
 import mobile.objects.TouchButton;
-#end
 #end
 
 import flixel.FlxBasic;
