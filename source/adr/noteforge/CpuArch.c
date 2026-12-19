@@ -591,7 +591,7 @@ BoolInt CPU_IsSupported_AES (void) { return APPLE_CRYPTO_SUPPORT_VAL; }
 
 #if defined(__GLIBC__) && (__GLIBC__ * 100 + __GLIBC_MINOR__ >= 216)
   #define Z7_GETAUXV_AVAILABLE
-#elif !defined(__QNXNTO__)
+#elif !defined(__QNXNTO__) && !defined(__ANDROID__)
 
   #if defined __has_include
   #if __has_include (<sys/auxv.h>)
