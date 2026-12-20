@@ -127,7 +127,7 @@ class MusicBeatSubstate extends FlxSubState
 	{
 		super.create();
 		#if mobile
-		if(isTouchMenuExcluded())
+		if(!isTouchMenuExcluded())
 		{
 			var camera = FlxG.cameras.list[FlxG.cameras.list.length - 1];
 			var menuControls:MobileMenuControls = new MobileMenuControls(camera);

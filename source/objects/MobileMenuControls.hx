@@ -110,8 +110,23 @@ class MobileMenuControls extends FlxSpriteGroup
 
 		// Hide the buttons of the state below this one.
 		for (other in allControls)
+		{
 			other.visible = false;
+			other.resetInput();
+		}
 		allControls.push(this);
+	}
+
+	private function resetInput():Void
+	{
+		for (i in 0...BUTTON_COUNT)
+		{
+			touchIDs[i] = -1;
+			held[i] = false;
+			pressFlags[i] = false;
+			releaseFlags[i] = false;
+			buttons[i].alpha = 0.35;
+		}
 	}
 
 	private static function getTop():MobileMenuControls
@@ -165,7 +180,14 @@ class MobileMenuControls extends FlxSpriteGroup
 		super.update(elapsed);
 
 		if (getTop() != this)
+		{
+			for (i in 0...BUTTON_COUNT)
+			{
+				pressFlags[i] = false;
+				releaseFlags[i] = false;
+			}
 			return;
+		}
 
 		for (i in 0...BUTTON_COUNT)
 		{
@@ -214,7 +236,10 @@ class MobileMenuControls extends FlxSpriteGroup
 		allControls.remove(this);
 		var top:MobileMenuControls = getTop();
 		if (top != null)
+		{
 			top.visible = true;
+			top.resetInput();
+		}
 
 		if (touchPoint != null)
 			touchPoint.put();

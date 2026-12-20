@@ -770,7 +770,8 @@ class ChartingState extends MusicBeatState implements IFlxUIState
 			if (FileSystem.exists(directory)) {
 				for (file in FileSystem.readDirectory(directory)) {
 					var path = haxe.io.Path.join([directory, file]);
-					if (!FileSystem.isDirectory(path) && file.endsWith('.json')) {
+					var lowerFile:String = file.toLowerCase();
+					if (!FileSystem.isDirectory(path) && (lowerFile.endsWith('.json') || lowerFile.endsWith('.frag'))) {
 						var stageToCheck:String = file.substr(0, file.length - 5);
 						if (stageToCheck.trim().length > 0 && !tempArray.contains(stageToCheck)) {
 							tempArray.push(stageToCheck);

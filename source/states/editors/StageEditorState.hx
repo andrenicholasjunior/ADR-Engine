@@ -1145,6 +1145,19 @@ class StageEditorState extends MusicBeatState implements PsychUIEventHandler.Psy
 				reloadCharacters();
 				reloadStageDropDown();
 			}
+			else if (StageData.getStageFrag(selected) != null)
+			{
+				// Shader-only stage: edit a default stage JSON next to the .frag file.
+				stageJson = StageData.dummy();
+				lastLoadedStage = selected;
+				#if DISCORD_ALLOWED
+				DiscordClient.changePresence('Stage Editor', 'Stage: ' + lastLoadedStage);
+				#end
+				updateSpriteList();
+				updateStageDataUI();
+				reloadCharacters();
+				reloadStageDropDown();
+			}
 			else
 			{
 				FlxG.sound.play(Paths.sound('cancelMenu'));
@@ -1287,12 +1300,15 @@ class StageEditorState extends MusicBeatState implements PsychUIEventHandler.Psy
 		var foldersToCheck:Array<String> = Mods.directoriesWithFile(Paths.getSharedPath(), 'stages/');
 		for (folder in foldersToCheck)
 			for (file in FileSystem.readDirectory(folder))
-				if(file.toLowerCase().endsWith('.json'))
+			{
+				var lowerFile:String = file.toLowerCase();
+				if(lowerFile.endsWith('.json') || lowerFile.endsWith('.frag'))
 				{
-					var stageToCheck:String = file.substr(0, file.length - '.json'.length);
+					var stageToCheck:String = file.substr(0, file.length - 5);
 					if(!stageList.contains(stageToCheck))
 						stageList.push(stageToCheck);
 				}
+			}
 
 		if(stageList.length < 1) stageList.push('');
 		stageDropDown.list = stageList;

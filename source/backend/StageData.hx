@@ -1,6 +1,8 @@
 package backend;
 
 import openfl.utils.Assets;
+import openfl.utils.AssetType;
+import openfl.utils.Assets as OpenFlAssets;
 import haxe.Json;
 import backend.Song;
 import psychlua.ModchartSprite;
@@ -88,6 +90,86 @@ class StageData {
 			#end
 		}
 		return dummy();
+	}
+
+	/**
+	 * Loads a stage shader from `stages/<stage>.frag`, with an optional matching
+	 * `stages/<stage>.vert`. A `.frag` file in `stages/` can be used as a stage
+	 * by itself, or together with a stage JSON and stage scripts.
+	 * Returns `[fragmentSource, vertexSource]`, or null when no fragment exists.
+	 */
+	public static function getStageFrag(stage:String):Array<String> {
+		#if (!flash && sys)
+		if (stage == null) return null;
+		stage = StringTools.trim(stage);
+		if (stage.toLowerCase().endsWith('.frag')) stage = stage.substr(0, stage.length - 5);
+		if (stage.length == 0) return null;
+
+		#if MODS_ALLOWED
+		var folders:Array<String> = Mods.directoriesWithFile(Paths.getSharedPath(), 'stages/');
+		for (folder in folders) {
+			var fragPath:String = findStageShaderFile(folder, stage + '.frag');
+			if (fragPath == null) continue;
+			var fragment:String = File.getContent(fragPath);
+			if (fragment == null || fragment.length == 0) continue;
+
+			var vertex:String = null;
+			var vertPath:String = findStageShaderFile(folder, stage + '.vert');
+			if (vertPath != null) vertex = File.getContent(vertPath);
+
+			fragment = ShaderCompatibility.prepareFragment(fragment);
+			if (vertex != null) vertex = ShaderCompatibility.prepareVertex(vertex);
+			return [fragment, vertex];
+		}
+		#end
+
+		// Packaged assets (for example shared stages inside an Android build).
+		var assetFolders:Array<String> = [Paths.getSharedPath('stages/')];
+		if (Paths.currentLevel != null && Paths.currentLevel != 'shared')
+			assetFolders.unshift(Paths.getFolderPath('stages/', Paths.currentLevel));
+		for (folder in assetFolders) {
+			var fragPath:String = folder + stage + '.frag';
+			var fragment:String = readStageShaderAsset(fragPath);
+			if (fragment == null || fragment.length == 0) continue;
+
+			var vertex:String = readStageShaderAsset(folder + stage + '.vert');
+			fragment = ShaderCompatibility.prepareFragment(fragment);
+			if (vertex != null) vertex = ShaderCompatibility.prepareVertex(vertex);
+			return [fragment, vertex];
+		}
+		#end
+		return null;
+	}
+
+	#if MODS_ALLOWED
+	static function findStageShaderFile(folder:String, fileName:String):String {
+		if (folder == null || folder.length == 0) return null;
+		if (!StringTools.endsWith(folder, '/')) folder += '/';
+		var exact:String = folder + fileName;
+		if (FileSystem.exists(exact) && !FileSystem.isDirectory(exact)) return exact;
+		if (!FileSystem.exists(folder) || !FileSystem.isDirectory(folder)) return null;
+		try {
+			var wanted:String = fileName.toLowerCase();
+			for (entry in FileSystem.readDirectory(folder)) {
+				if (entry.toLowerCase() != wanted) continue;
+				var path:String = folder + entry;
+				if (!FileSystem.isDirectory(path)) return path;
+			}
+		} catch (e:Dynamic) {}
+		return null;
+	}
+	#end
+
+	static function readStageShaderAsset(path:String):String {
+		#if (!flash && sys)
+		try {
+			if (OpenFlAssets.exists(path, AssetType.TEXT))
+				return OpenFlAssets.getText(path);
+			if (OpenFlAssets.exists(path))
+				return OpenFlAssets.getText(path);
+		} catch (e:Dynamic) {}
+		#end
+		return null;
 	}
 
 	public static function vanillaSongStage(songName):String

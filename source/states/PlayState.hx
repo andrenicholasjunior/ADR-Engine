@@ -544,6 +544,8 @@ class PlayState extends MusicBeatState
 		startCharacterScripts(boyfriend.curCharacter);
 		#end
 
+		applyStageFragShader();
+
 		uiGroup = new FlxSpriteGroup();
 		comboGroup = new FlxSpriteGroup();
 		noteGroup = new FlxTypedGroup<FlxBasic>();
@@ -2321,6 +2323,7 @@ class PlayState extends MusicBeatState
 		#end
 
 		super.update(elapsed);
+		updateStageFragShader(elapsed);
 		VisualsRuntime.update(this, Conductor.songPosition / 1000);
 		#if cpp
 		if(ClientPrefs.data.disableGCLag)
@@ -4033,6 +4036,7 @@ class PlayState extends MusicBeatState
 	}
 
 	override function destroy() {
+		removeStageFragShader();
 		VisualsRuntime.clear(this);
 		#if desktop
 		stopGameRenderer();
@@ -4532,6 +4536,82 @@ class PlayState extends MusicBeatState
 		#else
 		FlxG.log.warn("Platform unsupported for Runtime Shaders!");
 		return null;
+		#end
+	}
+
+	#if (!flash && sys)
+	private var stageFragShader:ErrorHandledRuntimeShader = null;
+	private var stageFragFilter:ShaderFilter = null;
+	private var stageFragTime:Float = 0;
+	#end
+
+	/** Applies `stages/<curStage>.frag` (and optional `.vert`) to the game camera. */
+	public function applyStageFragShader():Void
+	{
+		#if (!flash && sys)
+		if (!ClientPrefs.data.shaders || curStage == null || curStage.length == 0) return;
+
+		var shaderData:Array<String> = StageData.getStageFrag(curStage);
+		if (shaderData == null) return;
+
+		try
+		{
+			var shader:ErrorHandledRuntimeShader = new ErrorHandledRuntimeShader('stages/' + curStage, shaderData[0], shaderData.length > 1 ? shaderData[1] : null);
+			shader.onError = function(error:Dynamic):Void
+			{
+				FlxG.log.warn('Stage shader "' + curStage + '.frag" failed: ' + Std.string(error));
+				removeStageFragShader();
+			};
+
+			var filter:ShaderFilter = new ShaderFilter(shader);
+			stageFragShader = shader;
+			stageFragFilter = filter;
+			stageFragTime = 0;
+
+			if (camGame != null)
+			{
+				var list:Array<Dynamic> = (camGame.filters != null) ? cast camGame.filters.copy() : [];
+				if (!list.contains(filter)) list.push(filter);
+				camGame.filters = cast list;
+			}
+			updateStageFragShader(0);
+		}
+		catch (e:Dynamic)
+		{
+			FlxG.log.warn('Stage shader "' + curStage + '.frag" failed: ' + Std.string(e));
+			removeStageFragShader();
+		}
+		#end
+	}
+
+	public function removeStageFragShader():Void
+	{
+		#if (!flash && sys)
+		if (camGame != null && stageFragFilter != null && camGame.filters != null)
+		{
+			var list:Array<Dynamic> = cast camGame.filters.copy();
+			list.remove(stageFragFilter);
+			camGame.filters = cast list;
+		}
+		stageFragFilter = null;
+		stageFragShader = null;
+		stageFragTime = 0;
+		#end
+	}
+
+	function updateStageFragShader(elapsed:Float):Void
+	{
+		#if (!flash && sys)
+		if (stageFragShader == null) return;
+		stageFragTime += elapsed;
+
+		var data:Dynamic = Reflect.field(stageFragShader, 'data');
+		if (data == null) return;
+		for (name in ['iTime', 'uTime', 'time'])
+		{
+			if (Reflect.hasField(data, name))
+				stageFragShader.setFloat(name, stageFragTime);
+		}
 		#end
 	}
 

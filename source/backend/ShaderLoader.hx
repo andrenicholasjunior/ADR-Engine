@@ -51,8 +51,8 @@ class ShaderLoader
 		else if (StringTools.startsWith(clean, 'shaders/'))
 			clean = clean.substr('shaders/'.length);
 
-		if (StringTools.endsWith(clean, '.frag')) clean = clean.substr(0, clean.length - 5);
-		else if (StringTools.endsWith(clean, '.vert')) clean = clean.substr(0, clean.length - 5);
+		var lower:String = clean.toLowerCase();
+		if (StringTools.endsWith(lower, '.frag') || StringTools.endsWith(lower, '.vert')) clean = clean.substr(0, clean.length - 5);
 		return clean;
 	}
 
@@ -89,11 +89,23 @@ class ShaderLoader
 			addShaderRoot(Paths.mods(mod + '/shaders/'));
 
 		addShaderRoot(Paths.mods('shaders/'));
+
+		// Stage shaders can also sit next to the stage .lua/.json files.
+		if (Mods.currentModDirectory != null && Mods.currentModDirectory.length > 0)
+			addFolder(Paths.mods(Mods.currentModDirectory + '/stages/'));
+
+		for (mod in Mods.getGlobalMods())
+			addFolder(Paths.mods(mod + '/stages/'));
+
+		addFolder(Paths.mods('stages/'));
 		#end
 
 		// Stage/week-specific assets have priority over the built-in defaults.
 		if (Paths.currentLevel != null && Paths.currentLevel != 'shared')
+		{
 			addShaderRoot(Paths.getFolderPath('shaders/', Paths.currentLevel));
+			addFolder(Paths.getFolderPath('stages/', Paths.currentLevel));
+		}
 
 		// Psych Engine / legacy mod layouts commonly put built-in stage shaders
 		// in assets/preload/shaders. The previous loader skipped this directory.
@@ -101,12 +113,14 @@ class ShaderLoader
 
 		// Shared defaults are the final fallback.
 		addShaderRoot(Paths.getSharedPath('shaders/'));
+		addFolder(Paths.getSharedPath('stages/'));
 
 		for (folder in folders)
 		{
-			var fragPath:String = folder + shaderName + '.frag';
-			lastSearchPaths.push(fragPath);
-			var vertPath:String = folder + shaderName + '.vert';
+			var expectedPath:String = folder + shaderName + '.frag';
+			lastSearchPaths.push(expectedPath);
+			var fragPath:String = findFile(folder, shaderName + '.frag');
+			if (fragPath == null) continue;
 			var fragment:String = readText(fragPath);
 			if (fragment == null || fragment.length == 0) continue;
 
@@ -115,7 +129,8 @@ class ShaderLoader
 			fragment = ShaderCompatibility.prepareFragment(fragment);
 
 			// FlxRuntimeShader supplies its default vertex shader when this is null.
-			var vertex:String = readText(vertPath);
+			var vertPath:String = findFile(folder, shaderName + '.vert');
+			var vertex:String = vertPath != null ? readText(vertPath) : null;
 			if (vertex != null) vertex = ShaderCompatibility.prepareVertex(vertex);
 			lastLoadedPath = fragPath;
 			return [fragment, vertex];
@@ -123,9 +138,30 @@ class ShaderLoader
 		return null;
 	}
 
+	/** Finds a file on disk, falling back to a case-insensitive name match. */
+	static function findFile(folder:String, fileName:String):String
+	{
+		if (folder == null || folder.length == 0) return null;
+		var exact:String = folder + fileName;
+		if (FileSystem.exists(exact) && !FileSystem.isDirectory(exact)) return exact;
+		if (!FileSystem.exists(folder) || !FileSystem.isDirectory(folder)) return null;
+		try
+		{
+			var wanted:String = fileName.toLowerCase();
+			for (entry in FileSystem.readDirectory(folder))
+			{
+				if (entry.toLowerCase() != wanted) continue;
+				var path:String = folder + entry;
+				if (!FileSystem.isDirectory(path)) return path;
+			}
+		}
+		catch (e:Dynamic) {}
+		return null;
+	}
+
 	static function readText(path:String):String
 	{
-		if (FileSystem.exists(path) && !FileSystem.isDirectory(path))
+		if (path != null && FileSystem.exists(path) && !FileSystem.isDirectory(path))
 		{
 			try
 			{
