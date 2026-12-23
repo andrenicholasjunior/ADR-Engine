@@ -283,12 +283,13 @@ class Paths
 
 	inline static public function getTextFromFile(key:String, ?ignoreMods:Bool = false):String
 	{
-		var path:String = getPath(key, TEXT, !ignoreMods);
+		var path:String = getPath(key, TEXT, null, !ignoreMods);
 		#if sys
-		return (FileSystem.exists(path)) ? File.getContent(path) : null;
-		#else
-		return (OpenFlAssets.exists(path, TEXT)) ? Assets.getText(path) : null;
+		if (FileSystem.exists(path))
+			return File.getContent(path);
 		#end
+		// Packaged targets (Android, Web) keep text files inside the asset library.
+		return (OpenFlAssets.exists(path, TEXT)) ? Assets.getText(path) : null;
 	}
 
 	inline static public function font(key:String)
@@ -442,15 +443,22 @@ class Paths
 		var file:String = getPath(Language.getFileTranslation(key) + '.$SOUND_EXT', SOUND, path, modsAllowed);
 
 		//trace('precaching sound: $file');
-		if(!currentTrackedSounds.exists(file))
+		if(!currentTrackedSounds.exists(file) || currentTrackedSounds.get(file) == null)
 		{
+			var loaded:Sound = null;
 			#if sys
 			if(FileSystem.exists(file))
-				currentTrackedSounds.set(file, Sound.fromFile(file));
-			#else
-			if(OpenFlAssets.exists(file, SOUND))
-				currentTrackedSounds.set(file, OpenFlAssets.getSound(file));
+			{
+				try loaded = Sound.fromFile(file) catch(e:Dynamic) loaded = null;
+			}
 			#end
+			// Packaged targets (Android, Web) keep sounds inside the asset library.
+			if(loaded == null && OpenFlAssets.exists(file, SOUND))
+			{
+				try loaded = OpenFlAssets.getSound(file) catch(e:Dynamic) loaded = null;
+			}
+			if(loaded != null)
+				currentTrackedSounds.set(file, loaded);
 			else if(beepOnNull)
 			{
 				trace('SOUND NOT FOUND: $key, PATH: $path');

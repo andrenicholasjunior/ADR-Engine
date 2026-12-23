@@ -55,28 +55,42 @@ class NoteForgeAdrcFormat
 	public static function findInFormats(folder:String, song:String, extension:String):String
 	{
 		if (extension == null || !isFormatExtension(extension)) return null;
-		var targets:Array<String> = [];
-		var lowerExt:String = extension.toLowerCase();
-		if (song != null && song.length > 0) targets.push(song.toLowerCase() + lowerExt);
-		if (folder != null && folder.length > 0)
+		try
 		{
-			targets.push(folder.toLowerCase() + lowerExt);
-			if (folder.toLowerCase() != (song == null ? '' : song.toLowerCase()))
-				targets.push(folder.toLowerCase() + '/' + (song == null ? '' : song.toLowerCase()) + lowerExt);
+			var targets:Array<String> = [];
+			var lowerExt:String = extension.toLowerCase();
+			if (song != null && song.length > 0) targets.push(song.toLowerCase() + lowerExt);
+			if (folder != null && folder.length > 0)
+			{
+				targets.push(folder.toLowerCase() + lowerExt);
+				if (folder.toLowerCase() != (song == null ? '' : song.toLowerCase()))
+					targets.push(folder.toLowerCase() + '/' + (song == null ? '' : song.toLowerCase()) + lowerExt);
+			}
+			var roots:Array<String> = [];
+			roots.push('formats');
+			var cwd:String = null;
+			try cwd = Sys.getCwd() catch (e:Dynamic) {}
+			if (cwd != null && cwd.length > 0) roots.push(cwd.split('\\').join('/') + '/formats');
+			var program:String = null;
+			try program = Sys.programPath() catch (e:Dynamic) {}
+			if (program != null && program.length > 0)
+			{
+				var exeDir:String = haxe.io.Path.directory(program.split('\\').join('/'));
+				if (exeDir.length > 0)
+				{
+					roots.push(exeDir + '/formats');
+					roots.push(exeDir + '/../formats');
+					roots.push(exeDir + '/../../formats');
+					roots.push(exeDir + '/../../../formats');
+				}
+			}
+			for (root in roots)
+			{
+				var found:String = findCaseInsensitive(root, targets);
+				if (found != null) return found;
+			}
 		}
-		var roots:Array<String> = [];
-		roots.push('formats');
-		roots.push(Sys.getCwd().split('\\').join('/') + '/formats');
-		var exeDir:String = haxe.io.Path.directory(Sys.programPath()).split('\\').join('/');
-		roots.push(exeDir + '/formats');
-		roots.push(exeDir + '/../formats');
-		roots.push(exeDir + '/../../formats');
-		roots.push(exeDir + '/../../../formats');
-		for (root in roots)
-		{
-			var found:String = findCaseInsensitive(root, targets);
-			if (found != null) return found;
-		}
+		catch (e:Dynamic) {}
 		return null;
 	}
 

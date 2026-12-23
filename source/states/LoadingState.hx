@@ -816,11 +816,22 @@ class LoadingState extends MusicBeatState
 		var file:String = Paths.getPath(Language.getFileTranslation(key) + '.${Paths.SOUND_EXT}', SOUND, path, modsAllowed);
 
 		//trace('precaching sound: $file');
-		if(!Paths.currentTrackedSounds.exists(file))
+		if(!Paths.currentTrackedSounds.exists(file) || Paths.currentTrackedSounds.get(file) == null)
 		{
-			if (#if sys FileSystem.exists(file) || #end OpenFlAssets.exists(file, SOUND))
+			var sound:Sound = null;
+			#if sys
+			if (FileSystem.exists(file))
 			{
-				var sound:Sound = #if sys Sound.fromFile(file) #else OpenFlAssets.getSound(file, false) #end;
+				try sound = Sound.fromFile(file) catch(e:Dynamic) sound = null;
+			}
+			#end
+			// Packaged targets (Android, Web) keep audio inside the asset library.
+			if (sound == null && OpenFlAssets.exists(file, SOUND))
+			{
+				try sound = OpenFlAssets.getSound(file, false) catch(e:Dynamic) sound = null;
+			}
+			if (sound != null)
+			{
 				mutex.acquire();
 				Paths.currentTrackedSounds.set(file, sound);
 				mutex.release();
@@ -839,7 +850,7 @@ class LoadingState extends MusicBeatState
 		return Paths.currentTrackedSounds.get(file);
 	}
 
-	// thread safe sound loader
+	// thread safe image loader
 	static function preloadGraphic(key:String):Null<BitmapData>
 	{
 		try {
@@ -850,14 +861,20 @@ class LoadingState extends MusicBeatState
 			if (!Paths.currentTrackedAssets.exists(requestKey))
 			{
 				var file:String = Paths.getPath(requestKey, IMAGE);
-				if (#if sys FileSystem.exists(file) || #end OpenFlAssets.exists(file, IMAGE))
+				var bitmap:BitmapData = null;
+				#if sys
+				if (FileSystem.exists(file))
 				{
-					#if sys
-					var bitmap:BitmapData = BitmapData.fromFile(file);
-					#else
-					var bitmap:BitmapData = OpenFlAssets.getBitmapData(file, false);
-					#end
-
+					try bitmap = BitmapData.fromFile(file) catch(e:Dynamic) bitmap = null;
+				}
+				#end
+				// Packaged targets (Android, Web) keep images inside the asset library.
+				if (bitmap == null && OpenFlAssets.exists(file, IMAGE))
+				{
+					try bitmap = OpenFlAssets.getBitmapData(file, false) catch(e:Dynamic) bitmap = null;
+				}
+				if (bitmap != null)
+				{
 					mutex.acquire();
 					requestedBitmaps.set(file, bitmap);
 					originalBitmapKeys.set(file, requestKey);
@@ -867,7 +884,8 @@ class LoadingState extends MusicBeatState
 				else trace('no such image $key exists');
 			}
 
-			return Paths.currentTrackedAssets.get(requestKey).bitmap;
+			var cached:FlxGraphic = Paths.currentTrackedAssets.get(requestKey);
+			return cached != null ? cached.bitmap : null;
 		}
 		catch(e:haxe.Exception)
 		{
