@@ -21,6 +21,11 @@ class NoteForgeRenderLayer extends FlxBasic
 	// Upper limit for individual note quads in one frame. Lanes that do not fit
 	// are merged heaviest-first until the total is under the budget.
 	static inline var NOTE_QUAD_BUDGET:Int = 512;
+	// Even when dense merging is disabled, a lane never needs more note heads
+	// than there are pixels in its visible span. Rows that would land on the
+	// same pixels are skipped with a binary-search jump, so extreme charts draw
+	// the same overlapping stack without submitting 100k+ quads per frame.
+	static inline var LANE_VISUAL_BUDGET:Int = 192;
 	#if (openfl >= "8.5.0")
 	inline static var VERTICES_PER_QUAD:Int = 4;
 	#else
@@ -35,6 +40,9 @@ class NoteForgeRenderLayer extends FlxBasic
 
 	public var skipPx:Float = 1;
 	public var denseOptimizer:Bool = true;
+	// Adaptive overlap culling: skips note heads that would land on the same
+	// pixels in very dense lanes, independent of denseOptimizer.
+	public var overlapCull:Bool = true;
 	public var smooth:Bool = false;
 
 	public var strumX:Array<Float> = [];
@@ -84,6 +92,7 @@ class NoteForgeRenderLayer extends FlxBasic
 	var laneEnd:Array<Float> = [];
 	var laneVisible:Array<Int> = [];
 	var laneMerge:Array<Bool> = [];
+	var laneSkipMs:Array<Float> = [];
 
 	// manual play, NoteForge fills these
 	public var manual:Bool = false;
@@ -122,6 +131,7 @@ class NoteForgeRenderLayer extends FlxBasic
 			laneEnd.push(0);
 			laneVisible.push(0);
 			laneMerge.push(false);
+			laneSkipMs.push(0);
 		}
 	}
 
@@ -304,6 +314,19 @@ class NoteForgeRenderLayer extends FlxBasic
 			}
 			laneVisible[l] = visible;
 
+			// Adaptive overlap culling: keep at most LANE_VISUAL_BUDGET heads per
+			// lane by spreading the draw step across the lane's pixel span. This
+			// keeps the stacked-note look while cutting quads from 100k+ to a few
+			// hundred, even when the Dense Optimizer option is off.
+			var manualSkipMs:Float = skipPx > 0 ? skipPx / pxPerMs : 0;
+			var autoSkipMs:Float = 0;
+			if (overlapCull && visible > LANE_VISUAL_BUDGET && pxPerMs > 0)
+			{
+				var spanMs:Float = tEnd - from;
+				if (spanMs > 0) autoSkipMs = spanMs / LANE_VISUAL_BUDGET;
+			}
+			laneSkipMs[l] = manualSkipMs > autoSkipMs ? manualSkipMs : autoSkipMs;
+
 			var denseId:Int = skin.denseNote[k];
 			var noteId:Int = skin.note[k];
 			if (denseOptimizer && noteId >= 0 && denseId >= 0 && visible > DENSE_LANE_THRESHOLD) {
@@ -342,7 +365,7 @@ class NoteForgeRenderLayer extends FlxBasic
 		var noteH:Float = skin.note[k] >= 0 ? skin.tileH[skin.note[k]] : 0;
 		var tEnd:Float = laneEnd[l];
 		var from:Float = laneFrom[l];
-		var skipMs:Float = skipPx > 0 ? skipPx / pxPerMs : 0;
+		var skipMs:Float = laneSkipMs[l];
 		var noteId:Int = skin.note[k];
 		var holds:Bool = drawHolds && skin.holdPiece[k] >= 0;
 
@@ -399,8 +422,11 @@ class NoteForgeRenderLayer extends FlxBasic
 				}
 				var y:Float = sy + dir * (t - songTime) * pxPerMs;
 				if(lens != null && lens[i] > 0) hold(k, cx, y, t, t + lens[i], tEnd, songTime, dir);
-				centred(noteId, cx, y);
-				drawnNotes++;
+				if (noteId >= 0)
+				{
+					centred(noteId, cx, y);
+					drawnNotes++;
+				}
 				lastDrawn = t;
 				i--;
 			}
@@ -472,10 +498,18 @@ class NoteForgeRenderLayer extends FlxBasic
 				}
 			}
 		}
-		// Keep a crisp arrow head at both ends of the merged stream.
-		centred(noteId, cx, yA);
-		if (yB != yA) centred(noteId, cx, yB);
-		drawnNotes += entries;
+		// Keep a crisp arrow head at both ends of the merged stream. Rendered
+		// notes counts the heads actually submitted, not the merged chart rows.
+		if (noteId >= 0)
+		{
+			centred(noteId, cx, yA);
+			drawnNotes++;
+			if (yB != yA)
+			{
+				centred(noteId, cx, yB);
+				drawnNotes++;
+			}
+		}
 		if (logical > entries) compactedNotes += logical - entries;
 	}
 

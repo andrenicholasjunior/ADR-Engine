@@ -163,9 +163,15 @@ class Song
 		// Previously JSON won whenever both files existed, so the game silently
 		// played the original chart instead of the compact billion-note export.
 		var adrcPath:String = findChartBinary(formattedFolder, formattedSong, '.adrcbinf');
+		var adrcXPath:String = findChartBinary(formattedFolder, formattedSong, '.adrcx');
+		var adrcBinPath:String = findChartBinary(formattedFolder, formattedSong, '.adrcbin');
+		var adrcNewPath:String = findChartBinary(formattedFolder, formattedSong, '.adrc');
 		var zstPath:String = findChartBinary(formattedFolder, formattedSong, '.bin.zst');
 		var binPath:String = findChartBinary(formattedFolder, formattedSong, '.bin');
 		if (FileSystem.exists(adrcPath)) _lastPath = adrcPath;
+		else if (FileSystem.exists(adrcXPath)) _lastPath = adrcXPath;
+		else if (FileSystem.exists(adrcBinPath)) _lastPath = adrcBinPath;
+		else if (FileSystem.exists(adrcNewPath)) _lastPath = adrcNewPath;
 		else if (FileSystem.exists(zstPath)) _lastPath = zstPath;
 		else if (FileSystem.exists(binPath)) _lastPath = binPath;
 		#end
@@ -186,9 +192,15 @@ class Song
 		if (!FileSystem.exists(_lastPath))
 		{
 			var alternateAdr:String = findChartBinary(formattedFolder, formattedSong, '.adrcbinf');
+			var alternateAdrX:String = findChartBinary(formattedFolder, formattedSong, '.adrcx');
+			var alternateAdrBin:String = findChartBinary(formattedFolder, formattedSong, '.adrcbin');
+			var alternateAdrcNew:String = findChartBinary(formattedFolder, formattedSong, '.adrc');
 			var alternateZst:String = findChartBinary(formattedFolder, formattedSong, '.bin.zst');
 			var alternateBin:String = findChartBinary(formattedFolder, formattedSong, '.bin');
 			if (FileSystem.exists(alternateAdr)) _lastPath = alternateAdr;
+			else if (FileSystem.exists(alternateAdrX)) _lastPath = alternateAdrX;
+			else if (FileSystem.exists(alternateAdrBin)) _lastPath = alternateAdrBin;
+			else if (FileSystem.exists(alternateAdrcNew)) _lastPath = alternateAdrcNew;
 			else if (FileSystem.exists(alternateZst)) _lastPath = alternateZst;
 			else if (FileSystem.exists(alternateBin)) _lastPath = alternateBin;
 		}
@@ -219,6 +231,14 @@ class Song
 			}
 		}
 		#if sys
+		else if(adr.noteforge.NoteForgeAdrcFormat.isFormatPath(_lastPath))
+		{
+			if (!ClientPrefs.data.enableNoteForge)
+				throw 'ADRC/ADRCBIN/ADRCX charts require NoteForge. Enable NoteForge in the performance settings.';
+			var entry:adr.noteforge.NoteForgeCache.CacheEntry = adr.noteforge.NoteForge.prepare(_lastPath);
+			_stripped = true;
+			return adr.noteforge.NoteForgeAdrcFormat.songObject(_lastPath, entry.meta, jsonInput);
+		}
 		else if(adr.noteforge.NoteForgeADRCBINFReader.isPath(_lastPath))
 		{
 			if (!ClientPrefs.data.enableNoteForge)
@@ -281,6 +301,11 @@ class Song
 			if (FileSystem.exists(modPath)) return modPath;
 		}
 		#end
+		if (adr.noteforge.NoteForgeAdrcFormat.isFormatExtension(extension))
+		{
+			var formatPath:String = adr.noteforge.NoteForgeAdrcFormat.findInFormats(folder, song, extension);
+			if (formatPath != null && FileSystem.exists(formatPath)) return formatPath;
+		}
 		return resolved;
 	}
 
@@ -390,7 +415,12 @@ class Song
 			throw 'Cannot disable NoteForge for this chart: its source path is unavailable';
 		if (adr.noteforge.NoteForgeBinZstReader.isBinaryPath(chartPath))
 			throw 'Rust Editor .bin/.bin.zst charts require NoteForge and cannot be restored as ordinary Psych note arrays';
-		if (adr.noteforge.NoteForgePackedChart.isAdr(chartPath))
+		if (adr.noteforge.NoteForgeAdrcFormat.isFormatPath(chartPath))
+		{
+			if (!FileSystem.exists(chartPath)) throw 'ADRC chart source is missing: ' + chartPath;
+			song = parseJSON(adr.noteforge.NoteForgeAdrcFormat.fullSongJson(chartPath));
+		}
+		else if (adr.noteforge.NoteForgePackedChart.isAdr(chartPath))
 		{
 			var packedPath:String = adr.noteforge.NoteForgePackedChart.diskPath(chartPath);
 			if (!FileSystem.exists(packedPath)) throw 'Packed chart source is missing: ' + packedPath;

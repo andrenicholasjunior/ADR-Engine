@@ -50,7 +50,7 @@ class NoteForgeBinZstReader
 			player1: meta.player1,
 			player2: meta.player2,
 			gfVersion: meta.gfVersion,
-			stage: '',
+			stage: meta.stage == null ? '' : meta.stage,
 			format: 'psych_v1'
 		};
 	}
@@ -94,10 +94,17 @@ class NoteForgeBinZstReader
 		}
 	}
 
+	public static function loadBytes(bytes:Bytes, path:String, ?onProgress:Float->Void):NoteForgeJsonReader.ChartResult
+	{
+		var input:haxe.io.Input = new haxe.io.BytesInput(bytes);
+		var reader:BinInput = new BinInput(input, bytes.length);
+		return parse(reader, path, onProgress != null ? onProgress : function(p:Float) {});
+	}
+
 	static function parse(r:BinInput, path:String, onProgress:Float->Void):NoteForgeJsonReader.ChartResult
 	{
 		var magic:String = r.string();
-		if (magic != 'FNFEBIN1' && magic != 'FNFEBIN2' && magic != 'FNFEBIN3' && magic != 'FNFEBIN4')
+		if (magic != 'FNFEBIN1' && magic != 'FNFEBIN2' && magic != 'FNFEBIN3' && magic != 'FNFEBIN4' && magic != 'FNFEBIN5')
 			throw 'Unsupported Rust Editor binary signature: ' + magic;
 
 		var meta:NoteForgeChartMeta = new NoteForgeChartMeta();
@@ -112,16 +119,30 @@ class NoteForgeBinZstReader
 		if (!Math.isFinite(meta.speed) || meta.speed <= 0) meta.speed = 1;
 
 		var totalLanes:Int = 8;
-		if (magic == 'FNFEBIN3' || magic == 'FNFEBIN4') totalLanes = r.i32();
+		if (magic == 'FNFEBIN3' || magic == 'FNFEBIN4' || magic == 'FNFEBIN5') totalLanes = r.i32();
 		if (totalLanes < 2 || totalLanes > MAX_LANE_COUNT || totalLanes % 2 != 0)
 			throw 'Unsupported mania lane count: ' + totalLanes;
 		meta.keys = totalLanes >> 1;
+		if (magic == 'FNFEBIN5')
+		{
+			meta.stage = r.string(); // stage name
+			r.string(); // stage directory
+			r.f64(); // default zoom
+			r.f64(); // camera speed
+			r.u8(); // pixel stage flag
+			r.f64(); // girlfriend x
+			r.f64(); // girlfriend y
+			r.f64(); // opponent x
+			r.f64(); // opponent y
+			r.f64(); // player x
+			r.f64(); // player y
+		}
 		meta.format = magic + (StringTools.endsWith(path.toLowerCase(), '.zst') ? ' Zstandard' : ' binary');
 		var builder:NoteForgeBuilder = new NoteForgeBuilder(meta.keys);
 		var sectionOffsets:Array<Float> = [];
 		var sectionCount:Int = 0;
 		var declaredSections:Int = -1;
-		if (magic == 'FNFEBIN4')
+		if (magic == 'FNFEBIN4' || magic == 'FNFEBIN5')
 		{
 			declaredSections = Std.int(r.i64Count(MAX_SECTIONS));
 		}
@@ -154,7 +175,7 @@ class NoteForgeBinZstReader
 		}
 		if (declaredSections >= 0 && sectionCount != declaredSections) throw 'FNFEBIN4 section table ended early';
 
-		if (magic == 'FNFEBIN4')
+		if (magic == 'FNFEBIN4' || magic == 'FNFEBIN5')
 		{
 			var patternCount:Int = Std.int(r.i64Count(MAX_PATTERNS));
 			var runningNotes:Float = individualNotes; // start from already-loaded individual notes

@@ -12,11 +12,78 @@ class OptimizationsSubState extends BaseOptionsMenu
 			'Uses NoteForge for optimized note rendering, chart caching and streaming. Turn this off to completely bypass NoteForge and use the standard Psych Engine note renderer with full note arrays.',
 			'enableNoteForge', BOOL));
 
+		addOption(new Option('Enable Note Overlap Culling',
+			'Skips note heads that would land on the same pixels in very dense lanes. Keeps the stacked look and cuts drawn notes to keep 60 FPS.',
+			'noteOverlapCulling', BOOL));
+
 		addOption(new Option('Enable Density Optimizer',
 			'Merges extremely dense note lanes into one strip with a merged hold bar to keep 60 FPS. Turn this off to use the normal NoteForge renderer for every note.',
 			'noteForgeDenseOptimizer', BOOL));
 
-		// The remaining NoteForge tuning values are read exclusively from noteforge-settings.json.
+		var streamMode:Option = new Option('Streaming Mode',
+			'Controls how NoteForge loads chart sections during gameplay. Auto streams only split charts. Off loads the whole chart at start. On always streams.',
+			'noteStreamMode', STRING, ['Auto', 'On', 'Off']);
+		addOption(streamMode);
+
+		var preload:Option = new Option('Preload Distance',
+			'How many seconds of chart NoteForge loads ahead when streaming is active.',
+			'noteStreamAhead', INT);
+		preload.minValue = 3;
+		preload.maxValue = 30;
+		preload.displayFormat = '%v s';
+		preload.defaultValue = 8;
+		addOption(preload);
+
+		var loadThreads:Option = new Option('Chart Loading Threads',
+			'Number of background threads used to load chart data. 0 loads on the main thread.',
+			'noteLoadThreads', INT);
+		loadThreads.minValue = 0;
+		loadThreads.maxValue = 16;
+		addOption(loadThreads);
+
+		addOption(new Option('JSON Streaming',
+			'Streams split chart JSON files instead of loading the full file into memory.',
+			'jsonStreaming', BOOL));
+
+		var renderSkip:Option = new Option('Note Render Skip',
+			'Minimum pixel distance between drawn notes in one lane. 0 draws every note unless overlap culling is on.',
+			'noteDrawSkip', FLOAT);
+		renderSkip.minValue = 0;
+		renderSkip.maxValue = 4;
+		renderSkip.changeValue = 0.25;
+		renderSkip.scrollSpeed = 5;
+		renderSkip.decimals = 2;
+		renderSkip.displayFormat = '%v px';
+		addOption(renderSkip);
+
+		var laneCompaction:Option = new Option('Lane Density Compaction',
+			'Distance in pixels over which very dense lanes are merged into one strip. 0 turns lane merging off.',
+			'noteForgeDensityPx', FLOAT);
+		laneCompaction.minValue = 0;
+		laneCompaction.maxValue = 10;
+		laneCompaction.changeValue = 0.5;
+		laneCompaction.scrollSpeed = 5;
+		laneCompaction.decimals = 2;
+		laneCompaction.displayFormat = '%v px';
+		addOption(laneCompaction);
+
+		var laneOffset:Option = new Option('Lane Horizontal Offset',
+			'Moves NoteForge note lanes left or right in pixels.',
+			'noteForgeLaneOffset', FLOAT);
+		laneOffset.minValue = -16;
+		laneOffset.maxValue = 16;
+		laneOffset.changeValue = 1;
+		laneOffset.scrollSpeed = 10;
+		laneOffset.displayFormat = '%v px';
+		addOption(laneOffset);
+
+		addOption(new Option('Disable Note Shaders',
+			'Disables RGB shaders on notes, hold notes, strum receptors and note splashes.',
+			'disableNoteShaders', BOOL));
+
+		addOption(new Option('Render Stage Assets',
+			'Draws characters, stage and background during gameplay. Turn off to hide them for more performance.',
+			'charsAndBG', BOOL));
 
 		addOption(new Option('Show Note Statistics',
 			'Shows rendered/skipped note counts, cache timing and streaming status at the bottom of gameplay. Memory usage is shown separately at the bottom edge of the FPS overlay.',

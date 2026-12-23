@@ -2,8 +2,9 @@ package adr.noteforge;
 
 /**
  * NoteForge configuration loaded from manifest/Settings.json.
- * Edit this file manually to change NoteForge behavior. Values are loaded at
- * startup; restart the game after editing the JSON file.
+ * Settings can also be changed in the Options > Optimizations menu; changes
+ * are written back to manifest/Settings.json. Legacy field names are still
+ * read so older Settings.json files keep working.
  */
 class NoteForgeConfig
 {
@@ -16,7 +17,7 @@ class NoteForgeConfig
         return switch (variable)
         {
             case 'enableNoteForge', 'charsAndBG', 'noteForgeDensityPx', 'noteDrawSkip',
-                'noteForgeLaneOffset', 'noteStreamMode', 'noteStreamAhead',
+                'noteOverlapCulling', 'noteForgeLaneOffset', 'noteStreamMode', 'noteStreamAhead',
                 'noteLoadThreads', 'jsonStreaming', 'disableNoteShaders': true;
             default: false;
         };
@@ -58,20 +59,21 @@ class NoteForgeConfig
             if (settings == null || !Reflect.isObject(settings))
                 throw 'Settings.json must contain a NoteForge object';
 
-            Reflect.setField(data, 'enableNoteForge', readBool(settings, 'enabled', Reflect.field(data, 'enableNoteForge')));
-            Reflect.setField(data, 'charsAndBG', readBool(settings, 'characterAndBackground', Reflect.field(data, 'charsAndBG')));
-            Reflect.setField(data, 'noteForgeDensityPx', clamp(readNumber(settings, 'laneDensityCompaction', Reflect.field(data, 'noteForgeDensityPx')), 0, 10));
-            Reflect.setField(data, 'noteDrawSkip', clamp(readNumber(settings, 'noteDrawSkip', Reflect.field(data, 'noteDrawSkip')), 0, 4));
-            Reflect.setField(data, 'noteForgeLaneOffset', clamp(readNumber(settings, 'noteLaneXOffset', Reflect.field(data, 'noteForgeLaneOffset')), -16, 16));
+            Reflect.setField(data, 'enableNoteForge', readBool(settings, ['enableNoteCore', 'enabled'], Reflect.field(data, 'enableNoteForge')));
+            Reflect.setField(data, 'charsAndBG', readBool(settings, ['renderStageAssets', 'characterAndBackground'], Reflect.field(data, 'charsAndBG')));
+            Reflect.setField(data, 'noteForgeDensityPx', clamp(readNumber(settings, ['laneCompaction', 'laneDensityCompaction'], Reflect.field(data, 'noteForgeDensityPx')), 0, 10));
+            Reflect.setField(data, 'noteDrawSkip', clamp(readNumber(settings, ['noteRenderSkip', 'noteDrawSkip'], Reflect.field(data, 'noteDrawSkip')), 0, 4));
+            Reflect.setField(data, 'noteOverlapCulling', readBool(settings, ['overlapCulling'], Reflect.field(data, 'noteOverlapCulling')));
+            Reflect.setField(data, 'noteForgeLaneOffset', clamp(readNumber(settings, ['laneHorizontalOffset', 'noteLaneXOffset'], Reflect.field(data, 'noteForgeLaneOffset')), -16, 16));
 
-            var streamMode:String = readString(settings, 'noteStreaming', Std.string(Reflect.field(data, 'noteStreamMode')));
+            var streamMode:String = readString(settings, ['streamingMode', 'noteStreaming'], Std.string(Reflect.field(data, 'noteStreamMode')));
             if (streamMode != 'Auto' && streamMode != 'On' && streamMode != 'Off') streamMode = 'Auto';
             Reflect.setField(data, 'noteStreamMode', streamMode);
 
-            Reflect.setField(data, 'noteStreamAhead', Std.int(clamp(readNumber(settings, 'streamAhead', Reflect.field(data, 'noteStreamAhead')), 3, 30)));
-            Reflect.setField(data, 'noteLoadThreads', Std.int(clamp(readNumber(settings, 'chartLoadThreads', Reflect.field(data, 'noteLoadThreads')), 0, 16)));
-            Reflect.setField(data, 'jsonStreaming', readBool(settings, 'jsonStreaming', Reflect.field(data, 'jsonStreaming')));
-            Reflect.setField(data, 'disableNoteShaders', readBool(settings, 'disableNoteShaders', Reflect.field(data, 'disableNoteShaders')));
+            Reflect.setField(data, 'noteStreamAhead', Std.int(clamp(readNumber(settings, ['preloadDistance', 'streamAhead'], Reflect.field(data, 'noteStreamAhead')), 3, 30)));
+            Reflect.setField(data, 'noteLoadThreads', Std.int(clamp(readNumber(settings, ['chartLoadingThreads', 'chartLoadThreads'], Reflect.field(data, 'noteLoadThreads')), 0, 16)));
+            Reflect.setField(data, 'jsonStreaming', readBool(settings, ['jsonStreamEnabled', 'jsonStreaming'], Reflect.field(data, 'jsonStreaming')));
+            Reflect.setField(data, 'disableNoteShaders', readBool(settings, ['noteShaderDisabled', 'disableNoteShaders'], Reflect.field(data, 'disableNoteShaders')));
         }
         catch (error:Dynamic)
         {
@@ -98,40 +100,52 @@ class NoteForgeConfig
         var settings:Dynamic = {
             version: 1,
             NoteForge: {
-                enabled: Reflect.field(data, 'enableNoteForge'),
-                characterAndBackground: Reflect.field(data, 'charsAndBG'),
-                laneDensityCompaction: Reflect.field(data, 'noteForgeDensityPx'),
-                noteDrawSkip: Reflect.field(data, 'noteDrawSkip'),
-                noteLaneXOffset: Reflect.field(data, 'noteForgeLaneOffset'),
-                noteStreaming: Reflect.field(data, 'noteStreamMode'),
-                streamAhead: Reflect.field(data, 'noteStreamAhead'),
-                chartLoadThreads: Reflect.field(data, 'noteLoadThreads'),
-                jsonStreaming: Reflect.field(data, 'jsonStreaming'),
-                disableNoteShaders: Reflect.field(data, 'disableNoteShaders')
+                preloadDistance: Reflect.field(data, 'noteStreamAhead'),
+                noteShaderDisabled: Reflect.field(data, 'disableNoteShaders'),
+                noteRenderSkip: Reflect.field(data, 'noteDrawSkip'),
+                laneCompaction: Reflect.field(data, 'noteForgeDensityPx'),
+                overlapCulling: Reflect.field(data, 'noteOverlapCulling'),
+                streamingMode: Reflect.field(data, 'noteStreamMode'),
+                laneHorizontalOffset: Reflect.field(data, 'noteForgeLaneOffset'),
+                chartLoadingThreads: Reflect.field(data, 'noteLoadThreads'),
+                jsonStreamEnabled: Reflect.field(data, 'jsonStreaming'),
+                renderStageAssets: Reflect.field(data, 'charsAndBG'),
+                enableNoteCore: Reflect.field(data, 'enableNoteForge')
             }
         };
         sys.io.File.saveContent(FILE_NAME, haxe.Json.stringify(settings, null, '\t') + '\n');
         trace('Created NoteForge settings: ' + FILE_NAME);
     }
 
-    static function readBool(source:Dynamic, key:String, fallback:Dynamic):Bool
+    static function readBool(source:Dynamic, keys:Array<String>, fallback:Dynamic):Bool
     {
-        var value:Dynamic = Reflect.field(source, key);
-        return Std.isOfType(value, Bool) ? cast value : (fallback == true);
+        for (key in keys)
+        {
+            var value:Dynamic = Reflect.field(source, key);
+            if (Std.isOfType(value, Bool)) return cast value;
+        }
+        return fallback == true;
     }
 
-    static function readNumber(source:Dynamic, key:String, fallback:Dynamic):Float
+    static function readNumber(source:Dynamic, keys:Array<String>, fallback:Dynamic):Float
     {
-        var value:Dynamic = Reflect.field(source, key);
-        if (Std.isOfType(value, Int) || Std.isOfType(value, Float)) return cast value;
+        for (key in keys)
+        {
+            var value:Dynamic = Reflect.field(source, key);
+            if (Std.isOfType(value, Int) || Std.isOfType(value, Float)) return cast value;
+        }
         if (Std.isOfType(fallback, Int) || Std.isOfType(fallback, Float)) return cast fallback;
         return 0;
     }
 
-    static function readString(source:Dynamic, key:String, fallback:String):String
+    static function readString(source:Dynamic, keys:Array<String>, fallback:String):String
     {
-        var value:Dynamic = Reflect.field(source, key);
-        return Std.isOfType(value, String) ? cast value : fallback;
+        for (key in keys)
+        {
+            var value:Dynamic = Reflect.field(source, key);
+            if (Std.isOfType(value, String)) return cast value;
+        }
+        return fallback;
     }
 
     static inline function clamp(value:Float, minimum:Float, maximum:Float):Float

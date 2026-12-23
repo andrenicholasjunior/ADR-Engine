@@ -1704,9 +1704,21 @@ class ChartingState extends MusicBeatState implements IFlxUIState
 			return;
 		}
 
-		try {
+				try {
 			#if sys
-			if (adr.noteforge.NoteForgePackedChart.isAdr(path)
+			if (adr.noteforge.NoteForgeAdrcFormat.isFormatPath(path) && sys.FileSystem.exists(path))
+			{
+				var expanded:SwagSong = Song.parseJSON(adr.noteforge.NoteForgeAdrcFormat.fullSongJson(path));
+				if (expanded != null && expanded.notes != null) {
+					_song.notes = expanded.notes;
+					if (expanded.events != null) _song.events = expanded.events;
+					PlayState.SONG = _song;
+					Song.notesStripped = false;
+					FlxG.log.add('Chart editor: expanded ADRC chart notes for editing.');
+					return;
+				}
+			}
+			else if (adr.noteforge.NoteForgePackedChart.isAdr(path)
 				&& sys.FileSystem.exists(adr.noteforge.NoteForgePackedChart.diskPath(path)))
 			{
 				var expanded:SwagSong = Song.parseJSON(adr.noteforge.NoteForgePackedChart.fullSongJson(path));

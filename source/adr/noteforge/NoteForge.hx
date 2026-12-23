@@ -57,7 +57,8 @@ class NoteForge
 	public var oppChartMaxNPS:Float = 0;
 
 	var game:PlayState;
-	var statsTxt:FlxText;
+	var statsHud:NoteForgeStatsOverlay;
+	var statsTimer:Float = 0;
 	var playerCursors:Array<NoteForgeLaneCursor> = [];
 	var autoCursors:Array<NoteForgeLaneCursor> = [];
 	var holdEnd:Array<Float> = [];
@@ -377,6 +378,7 @@ class NoteForge
 		layer.pxPerMs = Math.max(0.001, Math.abs(game.songSpeed) * 0.45);
 		layer.skipPx = Math.max(0, ClientPrefs.data.noteDrawSkip);
 		layer.denseOptimizer = ClientPrefs.data.noteForgeDenseOptimizer;
+		layer.overlapCull = ClientPrefs.data.noteOverlapCulling;
 		layer.smooth = ClientPrefs.data.antialiasing;
 		layer.showOpponent = ClientPrefs.data.opponentStrums;
 		layer.setOpponentAlpha(middle ? 0.35 : 1);
@@ -402,24 +404,23 @@ class NoteForge
 	function createStatsOverlay():Void
 	{
 		if (!ClientPrefs.data.showNoteStats) return;
-		statsTxt = new FlxText(10, 0, 460, '', 16);
-		statsTxt.setFormat(Paths.font('vcr.ttf'), 16, FlxColor.WHITE, LEFT, OUTLINE, FlxColor.BLACK);
-		statsTxt.borderSize = 1.25;
-		statsTxt.cameras = [game.camHUD];
-		game.add(statsTxt);
+		statsHud = new NoteForgeStatsOverlay();
+		// Same clean overlay camera as the top HUD panels, above the note layer.
+		statsHud.cameras = [game.camOverlay != null ? game.camOverlay : game.camHUD];
+		game.add(statsHud);
 	}
 
 	function cleanupPartialConstruction():Void
 	{
-		if (statsTxt != null)
+		if (statsHud != null)
 		{
 			try
 			{
-				if (game != null) game.remove(statsTxt, true);
+				if (game != null) game.remove(statsHud, true);
 			}
 			catch (error:Dynamic) {}
-			try { statsTxt.destroy(); } catch (error:Dynamic) {}
-			statsTxt = null;
+			try { statsHud.destroy(); } catch (error:Dynamic) {}
+			statsHud = null;
 		}
 		if (layer != null)
 		{
@@ -562,7 +563,10 @@ class NoteForge
 		layer.render(time);
 
 		var opponentHeadHit:Bool = processAutomaticHits(time, bot);
-		refreshStats(time);
+		statsTimer += elapsed;
+		var refreshOverlay:Bool = statsTimer >= 0.1;
+		if (refreshOverlay) statsTimer = 0;
+		refreshStats(time, refreshOverlay);
 		if (opponentHeadHit || game.pendingCombinedCountPopup)
 			game.popUpCombinedCountNumber();
 	}
@@ -626,6 +630,9 @@ class NoteForge
 	{
 		var opponentHeadHit:Bool = false;
 		var activeLaneCount:Int = bot ? store.laneCount : store.keys;
+		// On dense botplay charts several lanes can hit in the same frame. Only
+		// the first player hit builds popup sprites; the other hits still score.
+		var popupVisualUsed:Bool = false;
 
 		for (lane in 0...activeLaneCount)
 		{
@@ -666,8 +673,10 @@ class NoteForge
 				if (bot && !isOpponent)
 				{
 					if (game.combo < MAX_EXACT_FLOAT) game.combo++;
+					var suppressVisual:Bool = popupVisualUsed;
+					popupVisualUsed = true;
 					var rating:backend.Rating = @:privateAccess game.popUpScore(null,
-						Math.abs(newestHit - time + ClientPrefs.data.ratingOffset));
+						Math.abs(newestHit - time + ClientPrefs.data.ratingOffset), suppressVisual);
 					if (rating != null && rating.noteSplash) layer.splashT[lane] = newestHit;
 				}
 
@@ -778,7 +787,7 @@ class NoteForge
 	// Stats and script compatibility
 	// -------------------------------------------------------------------------
 
-	function refreshStats(time:Float):Void
+	function refreshStats(time:Float, refreshOverlay:Bool = true):Void
 	{
 		if (destroyed || game == null || store == null || layer == null) return;
 		game.maxScore = safeScoreTotal(store.chartNoteCount);
@@ -805,23 +814,20 @@ class NoteForge
 
 		game.setChartNoteStats(chartNotesPassed, oppChartNotesPassed,
 			store.totals[NoteForgeStore.PLAYER], store.totals[NoteForgeStore.OPP], chartNPS, oppChartNPS);
-		updateStatsOverlay();
+		if (refreshOverlay) updateStatsOverlay();
 	}
 
 	function updateStatsOverlay():Void
 	{
-		if (statsTxt == null || store == null || layer == null) return;
-		var text:String = 'Rendered Notes: ' + formatCount(layer.drawnNotes) + ' (Max ' + formatCount(layer.maxDrawn) + ')'
-			+ '\nSkipped: ' + formatCount(layer.skippedNotes)
-			+ '\nIn Memory: ' + formatCount(store.chartNotesLoaded)
-			+ '\nCache Load: ' + Math.round(store.cacheLoadSeconds * 1000) + ' ms';
+		if (statsHud == null || store == null || layer == null) return;
+		var streamText:String = null;
 		if (store.streaming)
 		{
-			text += '\nStream: ' + (store.streamError != null ? 'stopped: ' + store.streamError
-				: store.streamFinished ? 'all ahead ready' : 'ready until ' + Math.round(store.streamMadeUntil / 1000) + 's');
+			streamText = store.streamError != null ? 'stopped: ' + store.streamError
+				: store.streamFinished ? 'all ahead ready' : 'ready until ' + Math.round(store.streamMadeUntil / 1000) + 's';
 		}
-		if (statsTxt.text != text) statsTxt.text = text;
-		statsTxt.y = Math.max(0, FlxG.height - statsTxt.height - 50);
+		statsHud.updateStats(layer.drawnNotes, layer.maxDrawn, layer.skippedNotes, store.chartNotesLoaded,
+			Math.round(store.cacheLoadSeconds * 1000), streamText);
 	}
 
 	function updateLuaVariables():Void
@@ -878,15 +884,15 @@ class NoteForge
 
 	function cleanup():Void
 	{
-		if (statsTxt != null)
+		if (statsHud != null)
 		{
 			try
 			{
-				if (game != null) game.remove(statsTxt, true);
+				if (game != null) game.remove(statsHud, true);
 			}
 			catch (error:Dynamic) {}
-			try { statsTxt.destroy(); } catch (error:Dynamic) {}
-			statsTxt = null;
+			try { statsHud.destroy(); } catch (error:Dynamic) {}
+			statsHud = null;
 		}
 
 		if (layer != null)

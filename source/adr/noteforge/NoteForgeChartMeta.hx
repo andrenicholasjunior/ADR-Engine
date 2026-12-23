@@ -11,6 +11,7 @@ class NoteForgeChartMeta
 	public var player1:String = 'bf';
 	public var player2:String = 'dad';
 	public var gfVersion:String = 'gf';
+	public var stage:String = '';
 	public var needsVoices:Bool = true;
 	public var sectionLengths:Array<Int> = [];
 	public var sectionMustHit:Array<Bool> = [];
@@ -38,6 +39,7 @@ class NoteForgeChartMeta
 			player1: player1,
 			player2: player2,
 			gfVersion: gfVersion,
+			stage: stage,
 			needsVoices: needsVoices,
 			sectionLengths: sectionLengths,
 			sectionMustHit: sectionMustHit,
@@ -64,6 +66,7 @@ class NoteForgeChartMeta
 		m.player1 = o.player1 != null ? Std.string(o.player1) : 'bf';
 		m.player2 = o.player2 != null ? Std.string(o.player2) : 'dad';
 		m.gfVersion = o.gfVersion != null ? Std.string(o.gfVersion) : 'gf';
+		m.stage = o.stage != null ? Std.string(o.stage) : '';
 		m.needsVoices = o.needsVoices == null ? true : o.needsVoices == true;
 		var savedLengths:Array<Dynamic> = o.sectionLengths;
 		var savedMustHit:Array<Dynamic> = o.sectionMustHit;

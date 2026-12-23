@@ -97,6 +97,7 @@ import adr.noteforge.NoteForgeConfig;
 	public var enableAndresHud:Bool = true;
 	public var enableAndresVisualizer:Bool = true;
 	public var noteForgeDenseOptimizer:Bool = true;
+	public var noteOverlapCulling:Bool = true;
 	public var charsAndBG:Bool = true;
 	public var showNoteStats:Bool = false;
 	public var noteForgeDensityPx:Float = 1.0;
@@ -292,6 +293,7 @@ class ClientPrefs {
 		if (!Reflect.hasField(FlxG.save.data, 'enablePopUpScore') && Reflect.hasField(FlxG.save.data, 'disablePopUpScore'))
 			data.enablePopUpScore = !data.disablePopUpScore;
 		data.disablePopUpScore = !data.enablePopUpScore;
+
 		NoteForgeConfig.load(data);
 		
 		if(Main.fpsVar != null)

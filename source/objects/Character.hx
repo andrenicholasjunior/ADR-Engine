@@ -2,6 +2,7 @@ package objects;
 
 import backend.animation.PsychAnimationController;
 
+import flixel.graphics.frames.FlxAtlasFrames;
 import flixel.util.FlxSort;
 import flixel.util.FlxDestroyUtil;
 
@@ -75,6 +76,7 @@ class Character extends FlxSprite
 	public var vocalsFile:String = '';
 
 	//Used on Character Editor
+	var singleImageCharacter:Bool = false;
 	public var imageFile:String = '';
 	public var jsonScale:Float = 1;
 	public var noAntialiasing:Bool = false;
@@ -144,6 +146,7 @@ class Character extends FlxSprite
 	public function loadCharacterFile(json:Dynamic)
 	{
 		isAnimateAtlas = false;
+		singleImageCharacter = false;
 
 		#if flxanimate
 		var animToFind:String = Paths.getPath('images/' + json.image + '/Animation.json', TEXT);
@@ -156,7 +159,7 @@ class Character extends FlxSprite
 
 		if(!isAnimateAtlas)
 		{
-			frames = Paths.getMultiAtlas(json.image.split(','));
+			frames = loadCharacterAtlas(json.image);
 		}
 		#if flxanimate
 		else
@@ -203,37 +206,119 @@ class Character extends FlxSprite
 		animationsArray = json.animations;
 		if(animationsArray != null && animationsArray.length > 0) {
 			for (anim in animationsArray) {
-				var animAnim:String = '' + anim.anim;
-				var animName:String = '' + anim.name;
-				var animFps:Int = anim.fps;
-				var animLoop:Bool = !!anim.loop; //Bruh
-				var animIndices:Array<Int> = anim.indices;
-
-				if(!isAnimateAtlas)
-				{
-					if(animIndices != null && animIndices.length > 0)
-						animation.addByIndices(animAnim, animName, animIndices, "", animFps, animLoop);
-					else
-						animation.addByPrefix(animAnim, animName, animFps, animLoop);
-				}
-				#if flxanimate
-				else
-				{
-					if(animIndices != null && animIndices.length > 0)
-						atlas.anim.addBySymbolIndices(animAnim, animName, animIndices, animFps, animLoop);
-					else
-						atlas.anim.addBySymbol(animAnim, animName, animFps, animLoop);
-				}
-				#end
-
-				if(anim.offsets != null && anim.offsets.length > 1) addOffset(anim.anim, anim.offsets[0], anim.offsets[1]);
-				else addOffset(anim.anim, 0, 0);
+				addCharacterAnim(anim, '' + anim.anim);
 			}
+			addPortedAnimAliases();
 		}
 		#if flxanimate
 		if(isAnimateAtlas) copyAtlasValues();
 		#end
 		//trace('Loaded file to character ' + curCharacter);
+	}
+
+	function hasCharacterAtlas(key:String):Bool
+	{
+		for (ext in ['xml', 'json', 'txt'])
+		{
+			var p:String = Paths.getPath('images/$key.$ext', TEXT);
+			#if MODS_ALLOWED
+			if(FileSystem.exists(p)) return true;
+			#end
+			if(Assets.exists(p)) return true;
+		}
+		return false;
+	}
+
+	/** Loads a normal atlas, or falls back to one frame for ported JSON + PNG characters. */
+	function loadCharacterAtlas(imageString:String):FlxAtlasFrames
+	{
+		var keys:Array<String> = imageString.split(',');
+		for (i in 0...keys.length) keys[i] = keys[i].trim();
+
+		var hasAtlas:Bool = false;
+		for (k in keys)
+			if(hasCharacterAtlas(k)) { hasAtlas = true; break; }
+
+		var loaded:FlxAtlasFrames = null;
+		if(hasAtlas)
+		{
+			try
+			{
+				loaded = Paths.getMultiAtlas(keys);
+			}
+			catch(e:Dynamic)
+			{
+				trace('Could not load atlas for "$imageString": $e');
+			}
+			if(loaded != null && loaded.numFrames > 0)
+				return loaded;
+		}
+
+		// Ported characters may ship only a JSON and a PNG, with no XML/TXT/JSON atlas.
+		var graphic = Paths.image(keys[0]);
+		if(graphic == null)
+			return loaded;
+
+		singleImageCharacter = true;
+		var single:FlxAtlasFrames = Paths.getSingleFrameAtlas(keys[0]);
+		if(single == null || single.numFrames == 0)
+			return loaded;
+		return single;
+	}
+
+	function addCharacterAnim(anim:AnimArray, animName:String):Void
+	{
+		var frameName:String = '' + anim.name;
+		var animFps:Int = anim.fps;
+		var animLoop:Bool = !!anim.loop; //Bruh
+		var animIndices:Array<Int> = anim.indices;
+
+		if(!isAnimateAtlas)
+		{
+			if(singleImageCharacter)
+				animation.addByIndices(animName, '', [0], '', animFps, animLoop);
+			else if(animIndices != null && animIndices.length > 0)
+				animation.addByIndices(animName, frameName, animIndices, "", animFps, animLoop);
+			else
+				animation.addByPrefix(animName, frameName, animFps, animLoop);
+		}
+		#if flxanimate
+		else
+		{
+			if(animIndices != null && animIndices.length > 0)
+				atlas.anim.addBySymbolIndices(animName, frameName, animIndices, animFps, animLoop);
+			else
+				atlas.anim.addBySymbol(animName, frameName, animFps, animLoop);
+		}
+		#end
+
+		if(anim.offsets != null && anim.offsets.length > 1) addOffset(animName, anim.offsets[0], anim.offsets[1]);
+		else addOffset(animName, 0, 0);
+	}
+
+	static function getSingAlias(name:String):String
+	{
+		return switch(name.toLowerCase())
+		{
+			case 'left': 'singLEFT';
+			case 'right': 'singRIGHT';
+			case 'up': 'singUP';
+			case 'down': 'singDOWN';
+			default: null;
+		}
+	}
+
+	/** Maps short ported animation names like "left" to the engine's "singLEFT". */
+	function addPortedAnimAliases():Void
+	{
+		if(isAnimateAtlas) return;
+		for (anim in animationsArray)
+		{
+			var animAnim:String = '' + anim.anim;
+			var alias:String = getSingAlias(animAnim);
+			if(alias == null || animOffsets.exists(alias)) continue;
+			addCharacterAnim(anim, alias);
+		}
 	}
 
 	override function update(elapsed:Float)

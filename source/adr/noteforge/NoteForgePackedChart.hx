@@ -564,17 +564,28 @@ class ZipReader
 		NoteForgeNativeBridge.readAt(file, cdStart, cd, 0, cd.length);
 		var p:Int = 0;
 		var n:Float = 0;
-		while (n < count && p + 46 <= cd.length) {
+		while (n < count && p + 44 <= cd.length) {
 			if(cd.getInt32(p) != 0x02014b50) throw 'busted zip dir in $path';
 			var nameLen:Int = cd.getUInt16(p + 28);
+			// Rust Editor .adrc bundles use a compact central header (44 bytes,
+			// local offset at +40) while ordinary zip files use 46 bytes (+42).
+			var headerLen:Int = 46;
+			var next46:Int = p + 46 + nameLen;
+			var next44:Int = p + 44 + nameLen;
+			var nextOk46:Bool = next46 <= cd.length && (next46 == cd.length || cd.getInt32(next46) == 0x02014b50);
+			if (!nextOk46) {
+				var nextOk44:Bool = next44 <= cd.length && (next44 == cd.length || cd.getInt32(next44) == 0x02014b50);
+				if (nextOk44) headerLen = 44;
+			}
+			if (p + headerLen + nameLen > cd.length) throw 'busted zip dir in $path';
 			var extraLen:Int = cd.getUInt16(p + 30);
 			var commentLen:Int = cd.getUInt16(p + 32);
-			var e:ZipEntry = new ZipEntry(cd.getString(p + 46, nameLen));
+			var e:ZipEntry = new ZipEntry(cd.getString(p + headerLen, nameLen));
 			e.method = cd.getUInt16(p + 10);
 			e.compSize = u32(cd, p + 20);
 			e.size = u32(cd, p + 24);
-			e.headerOffset = u32(cd, p + 42);
-			var x:Int = p + 46 + nameLen;
+			e.headerOffset = headerLen == 46 ? u32(cd, p + 42) : u32(cd, p + 40);
+			var x:Int = p + headerLen + nameLen;
 			var xEnd:Int = x + extraLen;
 			while (x + 4 <= xEnd) {
 				var id:Int = cd.getUInt16(x);

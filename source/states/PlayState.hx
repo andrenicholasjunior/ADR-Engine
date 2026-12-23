@@ -3382,7 +3382,7 @@ class PlayState extends MusicBeatState
 			if (comboSpr != null) comboSpr.x = rightEdge > 0 ? rightEdge + 50 : FlxG.width * 0.35 + 50;
 		pendingCombinedComboSprites = [];
 	}
-	private function popUpScore(note:Note = null, diff:Float = 0):Rating
+	private function popUpScore(note:Note = null, diff:Float = 0, suppressVisual:Bool = false):Rating
 	{
 		// Optimized NoteField stats refresh after hit processing. Defer only the combined
 		// number glyph until that refresh so it uses the exact same total as ScoreTxt.
@@ -3433,7 +3433,7 @@ class PlayState extends MusicBeatState
 		}
 
 		// Disabling popup graphics must never disable judgement or score calculations.
-		if (!ClientPrefs.data.enablePopUpScore) return daRating;
+		if (suppressVisual || !ClientPrefs.data.enablePopUpScore) return daRating;
 
 		// ClientPrefs is the single source of truth. Do not combine it with cached
 		// PlayState booleans, because those can become stale after options are changed.

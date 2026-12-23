@@ -3,6 +3,7 @@ package backend;
 import flixel.graphics.frames.FlxFrame.FlxFrameAngle;
 import flixel.graphics.frames.FlxAtlasFrames;
 import flixel.graphics.FlxGraphic;
+import flixel.math.FlxPoint;
 import flixel.math.FlxRect;
 import flixel.system.FlxAssets;
 
@@ -348,6 +349,21 @@ class Paths
 		return getPackerAtlas(key, parentFolder);
 	}
 	
+	/** Builds a one-frame atlas for a bare image that has no XML/TXT/JSON atlas. */
+	static public function getSingleFrameAtlas(key:String, ?parentFolder:String = null, ?allowGPU:Bool = true):FlxAtlasFrames
+	{
+		var imageLoaded:FlxGraphic = image(key, parentFolder, allowGPU);
+		if(imageLoaded == null) return null;
+
+		var frames:FlxAtlasFrames = FlxAtlasFrames.findFrame(imageLoaded);
+		if(frames == null) frames = new FlxAtlasFrames(imageLoaded);
+		if(frames.numFrames > 0) return frames;
+
+		frames.addAtlasFrame(FlxRect.get(0, 0, imageLoaded.width, imageLoaded.height),
+			FlxPoint.get(imageLoaded.width, imageLoaded.height), FlxPoint.get(), '0', FlxFrameAngle.ANGLE_0);
+		return frames;
+	}
+
 	static public function getMultiAtlas(keys:Array<String>, ?parentFolder:String = null, ?allowGPU:Bool = true):FlxAtlasFrames
 	{
 		
