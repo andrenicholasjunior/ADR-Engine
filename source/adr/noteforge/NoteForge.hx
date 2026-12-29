@@ -30,6 +30,10 @@ class NoteForge
 {
 	static inline var MAX_EXACT_FLOAT:Float = 9007199254740991.0;
 	static inline var CURSOR_KEEP_BEHIND_MS:Float = 3000;
+	// Dense botplay charts can hit a row every frame. Limit popup sprite creation
+	// by frames so slow frames still skip popup work.
+	static inline var POPUP_VISUAL_COOLDOWN_FRAMES:Int = 6;
+	static inline var STATS_REFRESH_FRAMES:Int = 6;
 	static var SINGS:Array<String> = ['singLEFT', 'singDOWN', 'singUP', 'singRIGHT'];
 
 	/** Most recently selected cache, retained for older integrations. */
@@ -58,7 +62,9 @@ class NoteForge
 
 	var game:PlayState;
 	var statsHud:NoteForgeStatsOverlay;
-	var statsTimer:Float = 0;
+	var statsTimer:Float = 1;
+	var statsFrames:Int = STATS_REFRESH_FRAMES;
+	var popupCooldownFrames:Int = 0;
 	var playerCursors:Array<NoteForgeLaneCursor> = [];
 	var autoCursors:Array<NoteForgeLaneCursor> = [];
 	var holdEnd:Array<Float> = [];
@@ -164,6 +170,10 @@ class NoteForge
 
 		var key:String = haxe.io.Path.withoutDirectory(file).toLowerCase();
 		if (files.length > 1) key += '|layered';
+		// Overlap removal changes the stored row layout; keep a separate
+		// cache entry for each active millisecond window.
+		var overlapKey:Int = ClientPrefs.data != null ? Std.int(Math.max(0, Math.min(100, ClientPrefs.data.noteOverlapMs))) : 0;
+		if (overlapKey > 0) key += '|ov' + overlapKey;
 		var entry:CacheEntry = NoteForgeChartLoader.entryFor(cacheFile, key, files, threads());
 		if (entry == null) throw 'NoteForge could not prepare chart: ' + file;
 		return entry;
@@ -343,6 +353,9 @@ class NoteForge
 
 	static function densityWindowFor(speed:Float):Float
 	{
+		// Explicit overlap removal controls row spacing; do not merge rows a
+		// second time by pixels while it is active.
+		if (ClientPrefs.data != null && ClientPrefs.data.noteOverlapMs > 0) return 0;
 		var pixels:Float = ClientPrefs.data != null ? ClientPrefs.data.noteForgeDensityPx : 0;
 		var pxPerMs:Float = Math.abs(speed) * 0.45;
 		return pxPerMs > 0.0001 ? Math.max(0, pixels) / pxPerMs : 0;
@@ -351,7 +364,7 @@ class NoteForge
 	function configureStore(startTime:Float):Void
 	{
 		var mode:String = ClientPrefs.data.noteStreamMode;
-		if (mode == 'On' || (mode == 'Auto' && store.entry.blocks.length > 1))
+		if (!store.blocksReady() || mode == 'On' || (mode == 'Auto' && store.entry.blocks.length > 1))
 		{
 			var ahead:Float = Math.max(3, ClientPrefs.data.noteStreamAhead) * 1000;
 			store.startStream(Math.max(0, startTime), ahead);
@@ -377,7 +390,8 @@ class NoteForge
 		layer.nearY = down ? FlxG.height : 0;
 		layer.pxPerMs = Math.max(0.001, Math.abs(game.songSpeed) * 0.45);
 		layer.skipPx = Math.max(0, ClientPrefs.data.noteDrawSkip);
-		layer.denseOptimizer = ClientPrefs.data.noteForgeDenseOptimizer;
+		layer.overlapMs = ClientPrefs.data != null ? Math.max(0, Math.min(100, ClientPrefs.data.noteOverlapMs)) : 0;
+		layer.denseOptimizer = ClientPrefs.data.noteForgeDenseOptimizer && layer.overlapMs <= 0;
 		layer.overlapCull = ClientPrefs.data.noteOverlapCulling;
 		layer.smooth = ClientPrefs.data.antialiasing;
 		layer.showOpponent = ClientPrefs.data.opponentStrums;
@@ -385,10 +399,16 @@ class NoteForge
 		layer.stepMs = Conductor.stepCrochet;
 		layer.splashPlayer = splashes;
 		layer.splashOpp = splashes;
+		layer.gpuRendering = ClientPrefs.data.gpuRendering;
 		layer.cameras = [game.camHUD];
 
 		if (game.noteGroup == null) throw 'PlayState noteGroup is not initialized';
 		game.noteGroup.add(layer);
+		// The GPU path uses a RenderEvent sprite inside camHUD.
+		// If the GPU can not be attached, keep the CPU note path active.
+		if (layer.gpuRendering && !layer.attachGpu(game.camHUD)) {
+			layer.gpuRendering = false;
+		}
 	}
 
 	function initializeCursors():Void
@@ -403,7 +423,7 @@ class NoteForge
 
 	function createStatsOverlay():Void
 	{
-		if (!ClientPrefs.data.showNoteStats) return;
+		if (!ClientPrefs.data.showNoteStats && ClientPrefs.data.noteOverlapMs <= 0) return;
 		statsHud = new NoteForgeStatsOverlay();
 		// Same clean overlay camera as the top HUD panels, above the note layer.
 		statsHud.cameras = [game.camOverlay != null ? game.camOverlay : game.camHUD];
@@ -535,6 +555,7 @@ class NoteForge
 		if (Math.isNaN(time) || time == Math.POSITIVE_INFINITY || time == Math.NEGATIVE_INFINITY) return;
 
 		store.songTime = time;
+		if (popupCooldownFrames > 0) popupCooldownFrames--;
 		var bot:Bool = game.cpuControlled;
 		if (bot != wasBot)
 		{
@@ -564,11 +585,18 @@ class NoteForge
 
 		var opponentHeadHit:Bool = processAutomaticHits(time, bot);
 		statsTimer += elapsed;
-		var refreshOverlay:Bool = statsTimer >= 0.1;
-		if (refreshOverlay) statsTimer = 0;
-		refreshStats(time, refreshOverlay);
-		if (opponentHeadHit || game.pendingCombinedCountPopup)
+		statsFrames++;
+		if (statsFrames >= STATS_REFRESH_FRAMES) {
+			statsFrames = 0;
+			statsTimer = 0;
+			refreshStats(time, true);
+		}
+		if (game.pendingCombinedCountPopup) game.popUpCombinedCountNumber();
+		else if (opponentHeadHit && popupCooldownFrames == 0) {
+			popupCooldownFrames = POPUP_VISUAL_COOLDOWN_FRAMES;
+			game.pendingCombinedCountPopup = true;
 			game.popUpCombinedCountNumber();
+		}
 	}
 
 	function processManualInput(elapsed:Float, time:Float):Void
@@ -673,8 +701,9 @@ class NoteForge
 				if (bot && !isOpponent)
 				{
 					if (game.combo < MAX_EXACT_FLOAT) game.combo++;
-					var suppressVisual:Bool = popupVisualUsed;
+					var suppressVisual:Bool = popupVisualUsed || popupCooldownFrames > 0;
 					popupVisualUsed = true;
+					if (!suppressVisual) popupCooldownFrames = POPUP_VISUAL_COOLDOWN_FRAMES;
 					var rating:backend.Rating = @:privateAccess game.popUpScore(null,
 						Math.abs(newestHit - time + ClientPrefs.data.ratingOffset), suppressVisual);
 					if (rating != null && rating.noteSplash) layer.splashT[lane] = newestHit;
@@ -826,8 +855,7 @@ class NoteForge
 			streamText = store.streamError != null ? 'stopped: ' + store.streamError
 				: store.streamFinished ? 'all ahead ready' : 'ready until ' + Math.round(store.streamMadeUntil / 1000) + 's';
 		}
-		statsHud.updateStats(layer.drawnNotes, layer.maxDrawn, layer.skippedNotes, store.chartNotesLoaded,
-			Math.round(store.cacheLoadSeconds * 1000), streamText);
+		statsHud.updateStats(store.chartNoteCount, store.chartRemovedNotes, store.chartKeptNotes, streamText);
 	}
 
 	function updateLuaVariables():Void

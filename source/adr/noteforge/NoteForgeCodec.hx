@@ -11,7 +11,7 @@ class NoteForgeCodec
 	static inline var HAS_COUNTS:Int = 1;
 	inline static var HAS_LENS = 2;
 
-	public static inline var LZMA_LEVEL = 9;
+	public static inline var LZMA_LEVEL = 1;
 
 	public static function encode(b:NoteForgeBuilder, from:Array<Int>, to:Array<Int>, baseUs:Float):Bytes
 	{

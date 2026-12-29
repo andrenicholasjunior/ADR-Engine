@@ -21,10 +21,8 @@ class NoteForgeBinZstReader
 	static inline var MAX_PATTERN_ROWS:Int = 4096;
 	static inline var BATCHES_PER_ROW:Int = 64;
 	static inline var MAX_LANE_COUNT:Int = 64;
-	/** Hard cap on notes represented by a single compact pattern (per lane). Charts above this are clamped so the engine stays playable. */
-	static inline var MAX_PATTERN_NOTES_PER_LANE:Float = 100000;
-	/** Global soft limit on total notes produced by all patterns + individual notes. Beyond this we stop expanding further patterns. */
-	static inline var MAX_TOTAL_NOTES:Float = 50000000;
+	/** Largest exact integer in Float; keeps logical note counts lossless. */
+	static inline var MAX_TOTAL_NOTES:Float = 9007199254740991.0;
 
 	public static inline function isBinaryPath(path:String):Bool
 	{
@@ -37,7 +35,15 @@ class NoteForgeBinZstReader
 	{
 		var sections:Array<Dynamic> = [];
 		for (i in 0...meta.sectionLengths.length)
-			sections.push({sectionNotes: [], sectionBeats: meta.sectionLengths[i] / 4.0, mustHitSection: i < meta.sectionMustHit.length ? meta.sectionMustHit[i] : false});
+		{
+			var sec:Dynamic = {sectionNotes: [], sectionBeats: meta.sectionLengths[i] / 4.0, mustHitSection: i < meta.sectionMustHit.length ? meta.sectionMustHit[i] : false};
+			if (i < meta.sectionBpm.length && meta.sectionBpm[i] > 0)
+			{
+				sec.changeBPM = true;
+				sec.bpm = meta.sectionBpm[i];
+			}
+			sections.push(sec);
+		}
 		if (sections.length == 0) sections.push({sectionNotes: [], sectionBeats: 4, mustHitSection: false});
 		return {
 			song: meta.song == null || meta.song.length == 0 ? fallbackName : meta.song,
@@ -104,7 +110,7 @@ class NoteForgeBinZstReader
 	static function parse(r:BinInput, path:String, onProgress:Float->Void):NoteForgeJsonReader.ChartResult
 	{
 		var magic:String = r.string();
-		if (magic != 'FNFEBIN1' && magic != 'FNFEBIN2' && magic != 'FNFEBIN3' && magic != 'FNFEBIN4' && magic != 'FNFEBIN5')
+		if (magic != 'FNFEBIN1' && magic != 'FNFEBIN2' && magic != 'FNFEBIN3' && magic != 'FNFEBIN4' && magic != 'FNFEBIN5' && magic != 'FNFEBIN6')
 			throw 'Unsupported Rust Editor binary signature: ' + magic;
 
 		var meta:NoteForgeChartMeta = new NoteForgeChartMeta();
@@ -119,11 +125,11 @@ class NoteForgeBinZstReader
 		if (!Math.isFinite(meta.speed) || meta.speed <= 0) meta.speed = 1;
 
 		var totalLanes:Int = 8;
-		if (magic == 'FNFEBIN3' || magic == 'FNFEBIN4' || magic == 'FNFEBIN5') totalLanes = r.i32();
+		if (magic == 'FNFEBIN3' || magic == 'FNFEBIN4' || magic == 'FNFEBIN5' || magic == 'FNFEBIN6') totalLanes = r.i32();
 		if (totalLanes < 2 || totalLanes > MAX_LANE_COUNT || totalLanes % 2 != 0)
 			throw 'Unsupported mania lane count: ' + totalLanes;
 		meta.keys = totalLanes >> 1;
-		if (magic == 'FNFEBIN5')
+		if (magic == 'FNFEBIN5' || magic == 'FNFEBIN6')
 		{
 			meta.stage = r.string(); // stage name
 			r.string(); // stage directory
@@ -142,17 +148,26 @@ class NoteForgeBinZstReader
 		var sectionOffsets:Array<Float> = [];
 		var sectionCount:Int = 0;
 		var declaredSections:Int = -1;
-		if (magic == 'FNFEBIN4' || magic == 'FNFEBIN5')
+		if (magic == 'FNFEBIN4' || magic == 'FNFEBIN5' || magic == 'FNFEBIN6')
 		{
 			declaredSections = Std.int(r.i64Count(MAX_SECTIONS));
 		}
 
 		var sectionStart:Float = 0;
+		var activeBpm:Float = meta.bpm;
 		var individualNotes:Float = 0;
 		while ((declaredSections < 0 && r.hasMore()) || (declaredSections >= 0 && sectionCount < declaredSections))
 		{
 			var length:Int = r.i32();
 			var mustHit:Bool = r.u8() != 0;
+			var sectionBpm:Float = 0;
+			if (magic == 'FNFEBIN6' && r.u8() != 0)
+			{
+				sectionBpm = r.f64();
+				if (!Math.isFinite(sectionBpm) || sectionBpm <= 0) throw 'Invalid section BPM in FNFEBIN6';
+				activeBpm = sectionBpm;
+			}
+			meta.sectionBpm.push(sectionBpm);
 			var count:Float = r.i64Count(MAX_INDIVIDUAL_NOTES);
 			if (length < 1 || length > 1000000) throw 'Invalid section length in FNF binary';
 			individualNotes += count;
@@ -169,13 +184,13 @@ class NoteForgeBinZstReader
 				if (lane >= 0 && lane < totalLanes) builder.add(time, lane, sustain > 0 ? sustain : 0);
 				else builder.dropped++;
 			}
-			sectionStart += length * (15000.0 / meta.bpm);
+			sectionStart += length * (15000.0 / activeBpm);
 			sectionCount++;
 			if (onProgress != null && sectionCount % 128 == 0) onProgress(0.25);
 		}
 		if (declaredSections >= 0 && sectionCount != declaredSections) throw 'FNFEBIN4 section table ended early';
 
-		if (magic == 'FNFEBIN4' || magic == 'FNFEBIN5')
+		if (magic == 'FNFEBIN4' || magic == 'FNFEBIN5' || magic == 'FNFEBIN6')
 		{
 			var patternCount:Int = Std.int(r.i64Count(MAX_PATTERNS));
 			var runningNotes:Float = individualNotes; // start from already-loaded individual notes
@@ -211,20 +226,9 @@ class NoteForgeBinZstReader
 					throw 'Compact pattern note count is outside its density and row range';
 				if (declaredPerLane * (laneTo - laneFrom + 1) > 9007199254740991.0) throw 'Compact pattern total exceeds exact NoteForge count precision';
 
-				// Clamp absurd pattern densities (e.g. meme/stress charts with trillions of notes)
-				// so the engine remains usable. Original declared value is still validated above.
-				if (declaredPerLane > MAX_PATTERN_NOTES_PER_LANE)
-					declaredPerLane = MAX_PATTERN_NOTES_PER_LANE;
-
 				var laneSpan:Int = laneTo - laneFrom + 1;
 				var patternTotal:Float = declaredPerLane * laneSpan;
-				if (runningNotes + patternTotal > MAX_TOTAL_NOTES) {
-					// Remaining budget; reduce further if needed
-					var remaining:Float = Math.max(0, MAX_TOTAL_NOTES - runningNotes);
-					declaredPerLane = Math.floor(remaining / laneSpan);
-					if (declaredPerLane < 1) continue; // skip this pattern entirely
-					patternTotal = declaredPerLane * laneSpan;
-				}
+				if (runningNotes + patternTotal > MAX_TOTAL_NOTES) throw 'Compact pattern total exceeds exact NoteForge count precision';
 				runningNotes += patternTotal;
 
 				var baseTime:Float = sectionOffsets[section] + startMs;
@@ -233,15 +237,15 @@ class NoteForgeBinZstReader
 				{
 					var fraction:Float = Math.min(1, strengthRows - row);
 					if (fraction <= 0) continue;
-					// Derive each row's cumulative target from the (possibly clamped) count.
-					// This guarantees the emitted total equals the effective noteCountPerLane
+					// Derive each row's cumulative target from the declared count.
+					// This guarantees the emitted total equals noteCountPerLane
 					// instead of losing/adding notes through repeated ceil() calls.
-					var cumulativeTarget:Float = Math.ceil(declaredPerLane * Math.min(strengthRows, row + 1) / strengthRows);
+					var cumulativeTarget:Float = ceilFloat(declaredPerLane * Math.min(strengthRows, row + 1) / strengthRows);
 					var rowNotes:Float = cumulativeTarget - emittedPerLane;
 					emittedPerLane = cumulativeTarget;
 					if (rowNotes <= 0) continue;
 					var batches:Int = Std.int(Math.min(BATCHES_PER_ROW, rowNotes));
-					var each:Float = Math.floor(rowNotes / batches);
+					var each:Float = Math.ffloor(rowNotes / batches);
 					var extra:Float = rowNotes - each * batches;
 					for (batch in 0...batches)
 					{
@@ -258,6 +262,13 @@ class NoteForgeBinZstReader
 		meta.measure(builder);
 		if (onProgress != null) onProgress(1);
 		return {meta: meta, builder: builder};
+	}
+
+	/** Float ceiling for counts above the 32-bit Int range. */
+	static inline function ceilFloat(v:Float):Float
+	{
+		var f:Float = Math.ffloor(v);
+		return f < v ? f + 1.0 : f;
 	}
 
 	static function parsePositiveInteger(value:String, label:String):Float

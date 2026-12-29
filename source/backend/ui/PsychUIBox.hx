@@ -12,6 +12,7 @@ class PsychUIBox extends FlxSpriteGroup
 	public static final MINIMIZE_EVENT = "uibox_minimize"; //called on both minimizing and maximizing
 	public static final DRAG_EVENT = "uibox_drag";
 	public static final DROP_EVENT = "uibox_drop";
+	public var disableupdate:Bool = false;
 	public var tabs(default, null):Array<PsychUITab> = [];
 	
 	public var selectedTab(default, set):PsychUITab = null;
@@ -76,6 +77,7 @@ class PsychUIBox extends FlxSpriteGroup
 	public var broadcastBoxEvents:Bool = true;
 	override function update(elapsed:Float)
 	{
+		if(disableupdate) return;
 		super.update(elapsed);
 
 		_lastClick += elapsed;
@@ -144,6 +146,8 @@ class PsychUIBox extends FlxSpriteGroup
 						}
 						_lastTab = selectedTab;
 						selectedTab = tab;
+						selectedTab.menu.x = x;
+						selectedTab.menu.y = y + tabHeight;
 						_lastClick = 0;
 						if(broadcastBoxEvents) PsychUIEventHandler.event(CLICK_EVENT, this);
 					}
@@ -157,13 +161,14 @@ class PsychUIBox extends FlxSpriteGroup
 			}
 		}
 
+		if(selectedTab != null && !isMinimized)
+			selectedTab.updateMenu(this, elapsed);
+
 		if(_ignoreTabUpdate)
 		{
 			if(broadcastBoxEvents)
 				PsychUIEventHandler.event(MINIMIZE_EVENT, this);
 		}
-		else if(selectedTab != null && !isMinimized)
-			selectedTab.updateMenu(this, elapsed);
 
 		if(minimizeOnFocusLost && FlxG.mouse.justPressed && !isMinimized && !FlxG.mouse.overlaps(bg, camera))
 		{
@@ -214,12 +219,23 @@ class PsychUIBox extends FlxSpriteGroup
 	public var tabHeight:Int = 20;
 	public function updateTabs()
 	{
-		var wid:Int = Std.int(bg.width / tabs.length);
-		for (num => tab in tabs)
+		if (tabs.length == 0) return;
+
+		var totalWidth:Int = Std.int(bg.width);
+		var baseWidth:Int = Std.int(totalWidth / tabs.length);
+		var remainder:Int = totalWidth % tabs.length;
+
+		var currentX:Float = x;
+		for (i in 0...tabs.length)
 		{
-			tab.x = x + wid * num;
+			var tab = tabs[i];
+			var wid:Int = baseWidth + (i < remainder ? 1 : 0);
+
+			tab.x = currentX;
 			tab.resize(wid, tabHeight);
 			tab.cameras = cameras;
+
+			currentX += wid;
 		}
 	}
 
@@ -244,6 +260,7 @@ class PsychUIBox extends FlxSpriteGroup
 			@:bypassAccessor selectedName = null;
 			@:bypassAccessor selectedIndex = -1;
 		}
+		forceCheckNext = true;
 		return (selectedTab = v);
 	}
 

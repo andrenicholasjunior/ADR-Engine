@@ -15,6 +15,8 @@ class NoteForgeChartMeta
 	public var needsVoices:Bool = true;
 	public var sectionLengths:Array<Int> = [];
 	public var sectionMustHit:Array<Bool> = [];
+	/** BPM override at the start of each section; 0 means no change. */
+	public var sectionBpm:Array<Float> = [];
 
 	public var notes:Float = 0;
 
@@ -43,6 +45,7 @@ class NoteForgeChartMeta
 			needsVoices: needsVoices,
 			sectionLengths: sectionLengths,
 			sectionMustHit: sectionMustHit,
+			sectionBpm: sectionBpm,
 			notes: notes,
 			entries: entries,
 			firstMs: firstMs,
@@ -70,8 +73,14 @@ class NoteForgeChartMeta
 		m.needsVoices = o.needsVoices == null ? true : o.needsVoices == true;
 		var savedLengths:Array<Dynamic> = o.sectionLengths;
 		var savedMustHit:Array<Dynamic> = o.sectionMustHit;
+		var savedBpm:Array<Dynamic> = o.sectionBpm;
 		if (savedLengths != null) for (v in savedLengths) m.sectionLengths.push(Std.int(num(v, 16)));
 		if (savedMustHit != null) for (v in savedMustHit) m.sectionMustHit.push(v == true);
+		if (savedBpm != null) for (v in savedBpm)
+		{
+			var b:Float = num(v, 0);
+			m.sectionBpm.push(b > 0 && Math.isFinite(b) ? b : 0);
+		}
 		m.notes = num(o.notes, 0);
 		m.entries = num(o.entries, 0);
 		m.firstMs = num(o.firstMs, 0);

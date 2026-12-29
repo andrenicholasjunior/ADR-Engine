@@ -22,8 +22,7 @@ import adr.noteforge.NoteForgePackedChart.ZipEntry;
  */
 class NoteForgeAdrcFormat
 {
-	static inline var MAX_PATTERN_NOTES_PER_LANE:Float = 100000;
-	static inline var MAX_TOTAL_NOTES:Float = 50000000;
+	static inline var MAX_TOTAL_NOTES:Float = 9007199254740991.0;
 	static inline var BATCHES_PER_ROW:Int = 64;
 	static inline var MAX_PATTERN_ROWS:Int = 4096;
 	static inline var MAX_SECTIONS:Int = 100000;
@@ -320,17 +319,9 @@ class NoteForgeAdrcFormat
 		if (declaredPerLane * (laneTo - laneFrom + 1) > 9007199254740991.0)
 			throw 'ADRC compact pattern total exceeds exact NoteForge count precision';
 
-		if (declaredPerLane > MAX_PATTERN_NOTES_PER_LANE) declaredPerLane = MAX_PATTERN_NOTES_PER_LANE;
-
 		var laneSpan:Int = laneTo - laneFrom + 1;
 		var patternTotal:Float = declaredPerLane * laneSpan;
-		if (runningNotes + patternTotal > MAX_TOTAL_NOTES)
-		{
-			var remaining:Float = Math.max(0, MAX_TOTAL_NOTES - runningNotes);
-			declaredPerLane = Math.floor(remaining / laneSpan);
-			if (declaredPerLane < 1) return runningNotes;
-			patternTotal = declaredPerLane * laneSpan;
-		}
+		if (runningNotes + patternTotal > MAX_TOTAL_NOTES) throw 'ADRC compact pattern total exceeds exact NoteForge count precision';
 		runningNotes += patternTotal;
 
 		var baseTime:Float = sectionOffsets[section] + startMs;
@@ -339,12 +330,12 @@ class NoteForgeAdrcFormat
 		{
 			var fraction:Float = Math.min(1, strengthRows - row);
 			if (fraction <= 0) continue;
-			var cumulativeTarget:Float = Math.ceil(declaredPerLane * Math.min(strengthRows, row + 1) / strengthRows);
+			var cumulativeTarget:Float = ceilFloat(declaredPerLane * Math.min(strengthRows, row + 1) / strengthRows);
 			var rowNotes:Float = cumulativeTarget - emittedPerLane;
 			emittedPerLane = cumulativeTarget;
 			if (rowNotes <= 0) continue;
 			var batches:Int = Std.int(Math.min(BATCHES_PER_ROW, rowNotes));
-			var each:Float = Math.floor(rowNotes / batches);
+			var each:Float = Math.ffloor(rowNotes / batches);
 			var extra:Float = rowNotes - each * batches;
 			for (batch in 0...batches)
 			{
@@ -495,12 +486,16 @@ class NoteForgeAdrcFormat
 		if (sections.length == 0) return;
 		meta.sectionLengths = [];
 		meta.sectionMustHit = [];
+		meta.sectionBpm = [];
 		for (s in sections)
 		{
 			var length:Int = s != null && s.lengthInSteps != null ? Std.int(numOf(s.lengthInSteps, 16)) : 16;
 			if (length < 1 || length > 1000000) length = 16;
 			meta.sectionLengths.push(length);
 			meta.sectionMustHit.push(s != null && Reflect.field(s, 'mustHitSection') == true);
+			var change:Bool = s != null && Reflect.field(s, 'changeBPM') == true;
+			var bpm:Float = change ? numOf(Reflect.field(s, 'bpm'), 0) : 0;
+			meta.sectionBpm.push(bpm > 0 && Math.isFinite(bpm) ? bpm : 0);
 		}
 	}
 
@@ -542,7 +537,14 @@ class NoteForgeAdrcFormat
 		var bpm:Float = meta.bpm > 0 ? meta.bpm : 150;
 		for (i in 0...meta.sectionLengths.length)
 		{
-			sections.push({sectionNotes: [], sectionBeats: meta.sectionLengths[i] / 4.0, mustHitSection: i < meta.sectionMustHit.length ? meta.sectionMustHit[i] : false});
+			var sec:Dynamic = {sectionNotes: [], sectionBeats: meta.sectionLengths[i] / 4.0, mustHitSection: i < meta.sectionMustHit.length ? meta.sectionMustHit[i] : false};
+			if (i < meta.sectionBpm.length && meta.sectionBpm[i] > 0)
+			{
+				bpm = meta.sectionBpm[i];
+				sec.changeBPM = true;
+				sec.bpm = bpm;
+			}
+			sections.push(sec);
 			starts.push(start);
 			start += meta.sectionLengths[i] * (15000.0 / bpm);
 		}
@@ -686,6 +688,13 @@ class NoteForgeAdrcFormat
 
 	static inline function clampSustain(v:Float):Float
 		return v > 0 ? v : 0;
+
+	/** Float ceiling for counts above the 32-bit Int range. */
+	static inline function ceilFloat(v:Float):Float
+	{
+		var f:Float = Math.ffloor(v);
+		return f < v ? f + 1.0 : f;
+	}
 
 	static function parsePositiveInteger(value:String, label:String):Float
 	{

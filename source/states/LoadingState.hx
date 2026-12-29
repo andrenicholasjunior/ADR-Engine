@@ -826,7 +826,7 @@ class LoadingState extends MusicBeatState
 			}
 			#end
 			// Packaged targets (Android, Web) keep audio inside the asset library.
-			if (sound == null && OpenFlAssets.exists(file, SOUND))
+			if (sound == null && (OpenFlAssets.exists(file, SOUND) || OpenFlAssets.exists(file)))
 			{
 				try sound = OpenFlAssets.getSound(file, false) catch(e:Dynamic) sound = null;
 			}

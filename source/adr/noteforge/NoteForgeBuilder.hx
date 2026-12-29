@@ -6,6 +6,8 @@ class NoteForgeBuilder
 	public var laneCount(default, null):Int;
 	public var lanes(default, null):Array<BuilderLane>;
 	public var dropped:Float = 0;
+	// Full-chart rendered note count from packed editor runs; -1 = derive from blocks.
+	public var keptOverride:Float = -1;
 
 	public function new(keys:Int)
 	{
@@ -24,8 +26,12 @@ class NoteForgeBuilder
 			dropped++;
 			return;
 		}
-		lanes[lane].add(Math.fround(timeMs * 1000), lengthMs > 0 ? Math.fround(lengthMs * 1000) : 0, count);
+		lanes[lane].add(toMicros(timeMs), lengthMs > 0 ? toMicros(lengthMs) : 0, count);
 	}
+
+	/** Round milliseconds to whole microseconds without Float32 time loss. */
+	public static inline function toMicros(ms:Float):Float
+		return ms >= 0 ? Math.ffloor(ms * 1000.0 + 0.5) : Math.fceil(ms * 1000.0 - 0.5);
 
 	public inline function laneOf(raw:Int, right:Bool):Int
 		return (right ? keys : 0) + raw % keys;
@@ -33,6 +39,17 @@ class NoteForgeBuilder
 	public function finish():Void
 	{
 		for(l in lanes) l.finish();
+	}
+
+	/**
+	 * Hide notes that are closer than overlapMs to the previous kept note in
+	 * the same lane. Logical note counts stay unchanged (counts are added to
+	 * the kept row); only the number of rendered rows decreases.
+	 */
+	public function applyOverlapRemoval(overlapMs:Float):Void
+	{
+		if (overlapMs <= 0) return;
+		for (l in lanes) l.applyOverlapRemoval(overlapMs * 1000.0);
 	}
 
 	public function totalEntries():Float
@@ -103,6 +120,38 @@ class BuilderLane
 			sorted = true;
 		}
 		last = length > 0 ? times[length - 1] : Math.NEGATIVE_INFINITY;
+	}
+
+	public function applyOverlapRemoval(overlapUs:Float):Void
+	{
+		if (overlapUs <= 0 || length <= 1) return;
+		var w:Int = 0;
+		var lastKept:Float = 0;
+		for (i in 0...length)
+		{
+			var t:Float = times[i];
+			if (w > 0 && t - lastKept < overlapUs)
+			{
+				counts[w - 1] += counts[i];
+				if (lens[i] > lens[w - 1]) lens[w - 1] = lens[i];
+			}
+			else
+			{
+				if (w != i)
+				{
+					times[w] = t;
+					counts[w] = counts[i];
+					lens[w] = lens[i];
+				}
+				lastKept = t;
+				w++;
+			}
+		}
+		length = w;
+		times.resize(w);
+		counts.resize(w);
+		lens.resize(w);
+		last = w > 0 ? times[w - 1] : Math.NEGATIVE_INFINITY;
 	}
 
 	function sortAll():Void

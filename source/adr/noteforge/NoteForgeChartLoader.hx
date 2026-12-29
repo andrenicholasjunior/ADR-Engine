@@ -2,6 +2,7 @@ package adr.noteforge;
 
 import adr.noteforge.NoteForgeCache;
 import adr.noteforge.NoteForgeCache.CacheEntry;
+import flixel.math.FlxMath;
 #if sys
 import backend.ChartJsonStream;
 #end
@@ -231,20 +232,104 @@ class NoteForgeChartLoader
 		meta.keys = 4;
 		var b:NoteForgeBuilder = new NoteForgeBuilder(4);
 		var secs:Array<Dynamic> = song.notes;
-		for(i in 0...secs.length) {
-			var list:Array<Dynamic> = stash != null && i < stash.length ? stash[i] : secs[i].sectionNotes;
-			if(list == null) continue;
-			for(n in list) {
-				if(n == null) continue;
-				if(Std.isOfType(n[3], String) && (n[3] : String).toLowerCase() == 'hurt note') {
-					b.dropped++;
-					continue;
+		if (secs == null) secs = [];
+		var packedMap:Dynamic = Reflect.field(song, '__packedSpamSections');
+		if (packedMap == null)
+		{
+			for(i in 0...secs.length) {
+				var list:Array<Dynamic> = stash != null && i < stash.length ? stash[i] : secs[i].sectionNotes;
+				if(list == null) continue;
+				for(n in list) {
+					if(n == null) continue;
+					if(Std.isOfType(n[3], String) && (n[3] : String).toLowerCase() == 'hurt note') {
+						b.dropped++;
+						continue;
+					}
+					if(n.length > 3 && n[3] != null) meta.customTypes = true;
+					var lane:Int = Std.int(n[1]);
+					var len:Float = n[2] != null ? n[2] : 0;
+					b.add(n[0], b.laneOf(lane, lane % 8 < 4), Math.isNaN(len) ? 0 : len);
 				}
-				if(n.length > 3 && n[3] != null) meta.customTypes = true;
-				var lane:Int = Std.int(n[1]);
-				var len:Float = n[2] != null ? n[2] : 0;
-				b.add(n[0], b.laneOf(lane, lane % 8 < 4), Math.isNaN(len) ? 0 : len);
 			}
+		}
+		else
+		{
+			// Compact editor-generated sections are run descriptors. Emit only
+			// rows inside the playable song window, merge hidden counts into the
+			// kept rows, and carry the rest in one tail row so totals stay exact.
+			var pm:Map<Int, backend.PackedNoteBuffer> = cast packedMap;
+			var overlap:Float = backend.ClientPrefs.data != null
+				? FlxMath.bound(backend.ClientPrefs.data.noteOverlapMs, 0, 100) : 0;
+			var endMs:Float = 600000;
+			var rawEnd:Dynamic = Reflect.field(song, '__chartEndMs');
+			if (rawEnd != null) {
+				var parsedEnd:Float = rawEnd;
+				if (parsedEnd > 0) endMs = parsedEnd;
+			}
+			var cutoffMs:Float = endMs + 5000;
+			var statsLast:Array<Float> = [for (_ in 0...8) Math.NEGATIVE_INFINITY];
+			var emitLast:Array<Float> = [for (_ in 0...8) Math.NEGATIVE_INFINITY];
+			var totalNotes:Float = 0;
+			var removedNotes:Float = 0;
+			var handledNotes:Float = 0;
+			var emittedRows:Int = 0;
+			var maxRows:Int = 1200000;
+			var budgetHit:Bool = false;
+			for (i in 0...secs.length) {
+				var section:Dynamic = secs[i];
+				var list:Array<Dynamic> = stash != null && i < stash.length ? stash[i]
+					: (section != null ? section.sectionNotes : null);
+				if (list != null) {
+					for (n in list) {
+						if (n == null) continue;
+						totalNotes += 1;
+						var rawLane:Int = n[1] == null ? 0 : Std.int(n[1]);
+						var statLane:Int = rawLane % 8;
+						if (statLane < 0) statLane += 8;
+						if (overlap > 0) {
+							var nt:Float = n[0] == null ? 0 : n[0];
+							if (nt - statsLast[statLane] < overlap) removedNotes += 1;
+							else statsLast[statLane] = nt;
+						}
+						if(Std.isOfType(n[3], String) && (n[3] : String).toLowerCase() == 'hurt note') {
+							b.dropped++;
+							continue;
+						}
+						if(n.length > 3 && n[3] != null) meta.customTypes = true;
+						var len:Float = n[2] != null ? n[2] : 0;
+						b.add(n[0], b.laneOf(rawLane, rawLane % 8 < 4), Math.isNaN(len) ? 0 : len);
+						handledNotes += 1;
+					}
+				}
+				var packed:backend.PackedNoteBuffer = pm.get(i);
+				if (packed != null) {
+					totalNotes += backend.PackedNoteBuffer.toFloat64(packed.length64);
+					if (overlap > 0) {
+						var removedCount = packed.countOverlapRemoved(overlap, statsLast);
+						removedNotes += backend.PackedNoteBuffer.toFloat64(removedCount);
+					}
+					if (!budgetHit) {
+						var addedRows:Int = packed.appendOverlappedRowsBefore(cutoffMs, overlap, emitLast,
+							maxRows - emittedRows, function(t:Float, emittedLane:Int, len:Float, count:Float) {
+								b.addCount(t, b.laneOf(emittedLane, emittedLane % 8 < 4), len, count);
+								emittedRows++;
+								handledNotes += count;
+							});
+						if (addedRows < 0) budgetHit = true;
+					}
+				}
+			}
+			var remaining:Float = totalNotes - handledNotes;
+			if (remaining > 0)
+				b.addCount(cutoffMs + 1000, b.laneOf(7, true), 0, remaining);
+			if (more != null) more(b);
+			b.finish();
+			var actualTotal:Float = 0;
+			for (l in b.lanes) actualTotal += l.notes;
+			b.keptOverride = Math.max(0, Math.min(actualTotal, actualTotal - removedNotes));
+			meta.measure(b);
+			status = null;
+			return {meta: meta, builder: b};
 		}
 		if(more != null) more(b);
 		b.finish();

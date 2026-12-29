@@ -94,12 +94,15 @@ import adr.noteforge.NoteForgeConfig;
 
 	// Runtime mirrors for NoteForge JSON settings. Tuning values are loaded from noteforge-settings.json; only the master switch and statistics toggle remain in the in-game menu.
 	public var enableNoteForge:Bool = true;
+	public var gpuRendering:Bool = true; // When true, NoteForge renders notes with GPU buffers/shaders instead of CPU quad batches.
 	public var enableAndresHud:Bool = true;
 	public var enableAndresVisualizer:Bool = true;
 	public var noteForgeDenseOptimizer:Bool = true;
 	public var noteOverlapCulling:Bool = true;
+	// Non-destructive overlap removal window in milliseconds. 0 disables it.
+	public var noteOverlapMs:Int = 0;
 	public var charsAndBG:Bool = true;
-	public var showNoteStats:Bool = false;
+	public var showNoteStats:Bool = true;
 	public var noteForgeDensityPx:Float = 1.0;
 	public var noteDrawSkip:Float = 1.0;
 	public var noteStreamMode:String = 'Auto';

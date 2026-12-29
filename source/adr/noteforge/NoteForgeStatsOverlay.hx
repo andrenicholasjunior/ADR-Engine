@@ -97,22 +97,20 @@ class NoteForgeStatsOverlay extends FlxSpriteGroup
 	}
 
 	/** Update the visible stats. Re-lays out panels only when a value changed. */
-	public function updateStats(rendered:Float, maxRendered:Float, skipped:Float, loaded:Float, cacheMs:Int, streamText:String):Void
+	public function updateStats(totalNotes:Float, removedNotes:Float, renderedNotes:Float, streamText:String):Void
 	{
-		var renderedText:String = formatCount(rendered);
-		var maxText:String = formatCount(maxRendered);
-		var skippedText:String = formatCount(skipped);
-		var loadedText:String = formatCount(loaded);
+		var totalText:String = formatCount(totalNotes);
+		var removedText:String = formatCount(removedNotes);
+		var renderedText:String = formatCount(renderedNotes);
 		var streamKey:String = streamText == null ? '' : streamText;
-		var key:String = renderedText + '|' + maxText + '|' + skippedText + '|' + loadedText + '|' + cacheMs + '|' + streamKey;
+		var key:String = totalText + '|' + removedText + '|' + renderedText + '|' + streamKey;
 		if (key == layoutKey) return;
 		layoutKey = key;
 
 		var rows:Array<String> = [];
-		rows.push('Rendered Notes: ' + renderedText + ' (Max ' + maxText + ')');
-		rows.push('Skipped: ' + skippedText);
-		rows.push('In Memory: ' + loadedText);
-		rows.push('Cache Load: ' + cacheMs + ' ms');
+		rows.push('Total Notes: ' + totalText);
+		rows.push('Removed Notes: ' + removedText);
+		rows.push('Rendered Notes: ' + renderedText);
 		if (streamText != null && streamText.length > 0)
 			rows.push('Stream: ' + streamText);
 

@@ -685,7 +685,7 @@ class NoteForgeJsonReader
 			var bucket:Int = lane * 2 + bit;
 			var l:BuilderLane = raw[bucket];
 			if (l == null) raw[bucket] = l = new BuilderLane();
-			l.add(Math.fround(time * 1000), len > 0 ? Math.fround(len * 1000) : 0, 1);
+			l.add(NoteForgeBuilder.toMicros(time), len > 0 ? NoteForgeBuilder.toMicros(len) : 0, 1);
 		}
 	}
 
@@ -747,7 +747,7 @@ class NoteForgeJsonReader
 			if (lane == null) raw[bucket] = lane = new BuilderLane();
 			var t:Float = pendTime[i];
 			var l:Float = pendLen[i];
-			lane.add(Math.fround(t * 1000), l > 0 ? Math.fround(l * 1000) : 0, 1);
+			lane.add(NoteForgeBuilder.toMicros(t), l > 0 ? NoteForgeBuilder.toMicros(l) : 0, 1);
 		}
 		pendCount = from;
 		if (from == 0 && pendTime.length > 65536) {

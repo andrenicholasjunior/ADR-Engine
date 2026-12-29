@@ -453,7 +453,7 @@ class Paths
 			}
 			#end
 			// Packaged targets (Android, Web) keep sounds inside the asset library.
-			if(loaded == null && OpenFlAssets.exists(file, SOUND))
+			if(loaded == null && (OpenFlAssets.exists(file, SOUND) || OpenFlAssets.exists(file)))
 			{
 				try loaded = OpenFlAssets.getSound(file) catch(e:Dynamic) loaded = null;
 			}

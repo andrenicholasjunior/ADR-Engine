@@ -75,8 +75,15 @@ class PsychUITab extends FlxSprite
 
 	override function set_cameras(v:Array<FlxCamera>)
 	{
-		text.cameras = v;
-		menu.cameras = v;
+		try
+		{
+			text.cameras = v;
+			menu.cameras = v;
+		}
+		catch (e:Dynamic)
+		{
+			// Ignore errors when setting cameras for PsychUITab
+		}
 		return super.set_cameras(v);
 	}
 

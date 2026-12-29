@@ -28,6 +28,9 @@ class NoteForgeStore
 	public var songTime:Float = 0;
 
 	public var chartNoteCount(default, null):Float = 0;
+	// Notes kept as rows after overlap removal, and notes hidden by it.
+	public var chartKeptNotes(default, null):Float = 0;
+	public var chartRemovedNotes(default, null):Float = 0;
 	public var chartNotesLoaded(default, null):Float = 0;
 	public var cacheLoadSeconds(default, null):Float = 0;
 
@@ -59,6 +62,13 @@ class NoteForgeStore
 		}
 		totals = [opp, pl];
 		chartNoteCount = opp + pl;
+		var kept:Float = entry.keptNotes;
+		if (kept < 0) {
+			kept = 0;
+			for (i in 0...entry.blocks.length) kept += entry.blocks[i].entries;
+		}
+		chartKeptNotes = Math.max(0, Math.min(chartNoteCount, kept));
+		chartRemovedNotes = Math.max(0, chartNoteCount - chartKeptNotes);
 	}
 
 	public inline function sideOf(lane:Int):Int
@@ -91,7 +101,12 @@ class NoteForgeStore
 		var t0:Float = haxe.Timer.stamp();
 		var r:CacheReader = cache.reader();
 		try {
-			for(b in blocks) if (b.endMs > fromMs - KEEP_BEHIND_MS && b.startMs < fromMs + Math.min(aheadMs, 3000)) decodeInto(r, b);
+			for(b in blocks) {
+				if (b.endMs <= fromMs - KEEP_BEHIND_MS || b.startMs >= fromMs + Math.min(aheadMs, 3000)) continue;
+				var info:BlockInfo = entry.blocks[b.index];
+				if (!info.ready) continue;
+				decodeInto(r, b);
+			}
 		} catch(e:Dynamic) {
 			r.close();
 			throw e;
@@ -124,6 +139,11 @@ class NoteForgeStore
 				for (b in blocks) {
 					if (b.startMs > now + aheadMs) break;
 					if(b.endMs < now - KEEP_BEHIND_MS || b.lanes != null) continue;
+					var info:BlockInfo = entry.blocks[b.index];
+					if (!info.ready) {
+						if (info.failed) throw info.error != null ? info.error : 'cache block was not written';
+						continue;
+					}
 					decodeInto(r, b);
 					did = true;
 					break;
@@ -215,6 +235,12 @@ class NoteForgeStore
 			k--;
 		}
 		return Math.NEGATIVE_INFINITY;
+	}
+
+	public function blocksReady():Bool
+	{
+		for (info in entry.blocks) if (!info.ready) return false;
+		return true;
 	}
 
 	public function dispose():Void

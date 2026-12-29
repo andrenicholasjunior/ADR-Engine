@@ -12,12 +12,26 @@ class OptimizationsSubState extends BaseOptionsMenu
 			'Uses NoteForge for optimized note rendering, chart caching and streaming. Turn this off to completely bypass NoteForge and use the standard Psych Engine note renderer with full note arrays.',
 			'enableNoteForge', BOOL));
 
+		addOption(new Option('GPU Note Rendering',
+			'Renders notes with GPU vertex buffers and a time shader instead of CPU quad batches. While enabled, all visible notes are kept on screen without note skip, overlap culling or dense merging. Turn this off to use the CPU note renderer.',
+			'gpuRendering', BOOL));
+
 		addOption(new Option('Enable Note Overlap Culling',
 			'Skips note heads that would land on the same pixels in very dense lanes. Keeps the stacked look and cuts drawn notes to keep 60 FPS.',
 			'noteOverlapCulling', BOOL));
 
+		var overlapMs:Option = new Option('Remove Overlapped Notes (ms)',
+			'Notes in the same lane closer than this many milliseconds are hidden from rendering. The chart keeps its original note count. 0 turns it off. Range: 0-100 ms.',
+			'noteOverlapMs', INT);
+		overlapMs.minValue = 0;
+		overlapMs.maxValue = 100;
+		overlapMs.displayFormat = '%v ms';
+		overlapMs.changeValue = 1;
+		overlapMs.scrollSpeed = 10;
+		addOption(overlapMs);
+
 		addOption(new Option('Enable Density Optimizer',
-			'Merges extremely dense note lanes into one strip with a merged hold bar to keep 60 FPS. Turn this off to use the normal NoteForge renderer for every note.',
+			'Merges extremely dense note lanes into one strip with a merged hold bar to keep 60 FPS. Turn this off to use the normal NoteForge renderer for every note. Ignored while GPU Note Rendering is enabled.',
 			'noteForgeDenseOptimizer', BOOL));
 
 		var streamMode:Option = new Option('Streaming Mode',
@@ -86,7 +100,7 @@ class OptimizationsSubState extends BaseOptionsMenu
 			'charsAndBG', BOOL));
 
 		addOption(new Option('Show Note Statistics',
-			'Shows rendered/skipped note counts, cache timing and streaming status at the bottom of gameplay. Memory usage is shown separately at the bottom edge of the FPS overlay.',
+			'Shows Total Notes, Removed Notes and Rendered Notes during gameplay.',
 			'showNoteStats', BOOL));
 
 		// Popup controls ported from legacy ADR. The master toggle is positive and on by default.

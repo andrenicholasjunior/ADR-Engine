@@ -76,9 +76,31 @@ class PsychUINumericStepper extends PsychUIInputText
 	function set_value(v:Float)
 	{
 		value = Math.max(min, Math.min(max, v));
-		text = Std.string(isPercent ? (value * 100) : value);
+		text = formatValue(isPercent ? (value * 100) : value);
 		_updateValue();
 		return value;
+	}
+
+	// Plain-number formatting so large integer values (for example spam counts)
+	// do not turn into "1e+15" and get mangled by the input filter.
+	function formatValue(v:Float):String
+	{
+		if (decimals > 0 && Math.abs(v) < 1e9)
+			v = FlxMath.roundDecimal(v, decimals);
+		if (Math.abs(v) >= 1e9)
+		{
+			var neg:Bool = v < 0;
+			var rem:Float = Math.ffloor(Math.abs(v));
+			var digits:String = '';
+			while (rem >= 1)
+			{
+				digits = Std.string(Std.int(rem % 10)) + digits;
+				rem = Math.ffloor(rem / 10);
+			}
+			if (digits.length < 1) digits = '0';
+			return (neg ? '-' : '') + digits;
+		}
+		return Std.string(v);
 	}
 
 	function set_min(v:Float)
@@ -123,7 +145,7 @@ class PsychUINumericStepper extends PsychUIInputText
 	{
 		var txt:String = text.replace('%', '');
 		if(txt.indexOf('-') > 0)
-			txt.replace('-', '');
+			txt = txt.replace('-', '');
 
 		while(txt.indexOf('.') > -1 && txt.indexOf('.') != txt.lastIndexOf('.'))
 		{
@@ -139,15 +161,18 @@ class PsychUINumericStepper extends PsychUIInputText
 
 		if(val < min) val = min;
 		else if(val > max) val = max;
-		val = FlxMath.roundDecimal(val, decimals);
+		if(decimals > 0 && Math.abs(val) < 1e9)
+			val = FlxMath.roundDecimal(val, decimals);
+		else if(Math.abs(val) >= 1e9)
+			val = val < 0 ? Math.fceil(val) : Math.ffloor(val);
 		@:bypassAccessor value = val;
 
 		if(isPercent)
 		{
-			text = Std.string(val * 100);
+			text = formatValue(val * 100);
 			text += '%';
 		}
-		else text = Std.string(val);
+		else text = formatValue(val);
 
 		if(caretIndex > text.length) caretIndex = text.length;
 		if(selectIndex > text.length) selectIndex = text.length;

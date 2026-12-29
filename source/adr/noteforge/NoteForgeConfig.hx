@@ -16,7 +16,7 @@ class NoteForgeConfig
     {
         return switch (variable)
         {
-            case 'enableNoteForge', 'charsAndBG', 'noteForgeDensityPx', 'noteDrawSkip',
+            case 'enableNoteForge', 'gpuRendering', 'charsAndBG', 'noteForgeDensityPx', 'noteDrawSkip',
                 'noteOverlapCulling', 'noteForgeLaneOffset', 'noteStreamMode', 'noteStreamAhead',
                 'noteLoadThreads', 'jsonStreaming', 'disableNoteShaders': true;
             default: false;
@@ -60,6 +60,7 @@ class NoteForgeConfig
                 throw 'Settings.json must contain a NoteForge object';
 
             Reflect.setField(data, 'enableNoteForge', readBool(settings, ['enableNoteCore', 'enabled'], Reflect.field(data, 'enableNoteForge')));
+            Reflect.setField(data, 'gpuRendering', readBool(settings, ['gpuRendering', 'useGpuRendering'], Reflect.field(data, 'gpuRendering')));
             Reflect.setField(data, 'charsAndBG', readBool(settings, ['renderStageAssets', 'characterAndBackground'], Reflect.field(data, 'charsAndBG')));
             Reflect.setField(data, 'noteForgeDensityPx', clamp(readNumber(settings, ['laneCompaction', 'laneDensityCompaction'], Reflect.field(data, 'noteForgeDensityPx')), 0, 10));
             Reflect.setField(data, 'noteDrawSkip', clamp(readNumber(settings, ['noteRenderSkip', 'noteDrawSkip'], Reflect.field(data, 'noteDrawSkip')), 0, 4));
@@ -85,14 +86,21 @@ class NoteForgeConfig
 
     /** Persist JSON-authoritative settings after they are changed in the options menu. */
     public static function save(data:Dynamic):Void
-    {
-        #if sys
-        if (data == null) return;
-        var directory:String = 'manifest';
-        if (!sys.FileSystem.exists(directory)) sys.FileSystem.createDirectory(directory);
-        writeDefaults(data);
-        #end
-    }
+	{
+		#if sys
+		if (data == null || isLoading) return;
+		try
+		{
+			var directory:String = 'manifest';
+			if (!sys.FileSystem.exists(directory)) sys.FileSystem.createDirectory(directory);
+			writeDefaults(data);
+		}
+		catch (error:Dynamic)
+		{
+			trace('NoteForge manifest settings could not be saved: ' + Std.string(error));
+		}
+		#end
+	}
 
     #if sys
     static function writeDefaults(data:Dynamic):Void
@@ -110,7 +118,8 @@ class NoteForgeConfig
                 chartLoadingThreads: Reflect.field(data, 'noteLoadThreads'),
                 jsonStreamEnabled: Reflect.field(data, 'jsonStreaming'),
                 renderStageAssets: Reflect.field(data, 'charsAndBG'),
-                enableNoteCore: Reflect.field(data, 'enableNoteForge')
+                enableNoteCore: Reflect.field(data, 'enableNoteForge'),
+                gpuRendering: Reflect.field(data, 'gpuRendering')
             }
         };
         sys.io.File.saveContent(FILE_NAME, haxe.Json.stringify(settings, null, '\t') + '\n');

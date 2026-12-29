@@ -9,8 +9,18 @@ class ADROptimizationsSubState extends BaseOptionsMenu
 
 		// NoteForge tuning is configured in the external noteforge-settings.json file.
 
+		var overlapMs:Option = new Option('Remove Overlapped Notes (ms)',
+			'Notes in the same lane closer than this many milliseconds are hidden from rendering. The chart keeps its original note count. 0 turns it off. Range: 0-100 ms.',
+			'noteOverlapMs', INT);
+		overlapMs.minValue = 0;
+		overlapMs.maxValue = 100;
+		overlapMs.displayFormat = '%v ms';
+		overlapMs.changeValue = 1;
+		overlapMs.scrollSpeed = 10;
+		addOption(overlapMs);
+
 		addOption(new Option('Show Note Statistics',
-			'Shows chart totals, rendered/skipped notes, cache time and streaming status during gameplay.',
+			'Shows Total Notes, Removed Notes and Rendered Notes during gameplay.',
 			'showNoteStats', BOOL));
 
 		addOption(new Option('Gameplay Info Display',

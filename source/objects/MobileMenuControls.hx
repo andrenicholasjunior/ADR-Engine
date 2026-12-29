@@ -139,12 +139,14 @@ class MobileMenuControls extends FlxSpriteGroup
 		return ACTIONS.indexOf(key);
 	}
 
-	/** True for the frame the menu button for this action is pressed. */
+	/** True once for each menu button press. The flag is cleared when read. */
 	public static function touchJustPressed(key:String):Bool
 	{
 		var top:MobileMenuControls = getTop();
 		var index:Int = actionIndex(key);
-		return top != null && index != -1 && top.pressFlags[index];
+		if (top == null || index == -1 || !top.pressFlags[index]) return false;
+		top.pressFlags[index] = false;
+		return true;
 	}
 
 	/** True while the menu button for this action is held. */
@@ -155,12 +157,14 @@ class MobileMenuControls extends FlxSpriteGroup
 		return top != null && index != -1 && top.held[index];
 	}
 
-	/** True for the frame the menu button for this action is released. */
+	/** True once for each menu button release. The flag is cleared when read. */
 	public static function touchJustReleased(key:String):Bool
 	{
 		var top:MobileMenuControls = getTop();
 		var index:Int = actionIndex(key);
-		return top != null && index != -1 && top.releaseFlags[index];
+		if (top == null || index == -1 || !top.releaseFlags[index]) return false;
+		top.releaseFlags[index] = false;
+		return true;
 	}
 
 	private function isInside(button:Int, x:Float, y:Float):Bool

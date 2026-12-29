@@ -12,12 +12,13 @@ class NoteForgeCache
 	public static inline var VERSION:Int = 3;
 	inline static var HEADER:Int = 64;
 
-	inline public static var BLOCK_ENTRIES = 1 << 19;
+	inline public static var BLOCK_ENTRIES = 1 << 16;
 
 	public var path(default, null):String;
 
 	var entries:Map<String, CacheEntry> = new Map();
 	var lock:sys.thread.Mutex = new sys.thread.Mutex();
+	var writeLock:sys.thread.Mutex = new sys.thread.Mutex();
 	var fileEnd:Float = HEADER;
 
 	public static var status:String = null;
@@ -90,6 +91,10 @@ class NoteForgeCache
 
 	public function store(key:String, stamp:String, meta:NoteForgeChartMeta, b:NoteForgeBuilder, threads:Int):CacheEntry
 	{
+		// Honor the player's overlap removal window before splitting into
+		// blocks. Counts stay in the rows, so scoring/logical totals are intact.
+		if (backend.ClientPrefs.data != null && backend.ClientPrefs.data.noteOverlapMs > 0)
+			b.applyOverlapRemoval(backend.ClientPrefs.data.noteOverlapMs);
 		status = 'cutting into blocks';
 		progress = 0;
 		var cuts:Array<Float> = cutTimes(b);
@@ -123,93 +128,84 @@ class NoteForgeCache
 		entry.stamp = stamp;
 		entry.meta = meta;
 		entry.keys = b.keys;
-		var results:Array<Bytes> = [for (k in 0...blockCount) null];
-		var raws:Array<Int> = [for (k in 0...blockCount) 0];
-		var errors:Array<String> = [];
-		var nextJob:Int = 0;
-		var finished:Int = 0;
-		var jobLock:sys.thread.Mutex = new sys.thread.Mutex();
-		var done:sys.thread.Lock = new sys.thread.Lock();
-		var workers:Int = threads < 1 ? 1 : threads > blockCount ? blockCount : threads;
-		status = 'compressing';
-		for(w in 0...workers) {
-			sys.thread.Thread.create(function() {
-				while (true) {
-					jobLock.acquire();
-					var k:Int = nextJob++;
-					jobLock.release();
-					if (k >= blockCount || errors.length > 0) break;
-					try {
-						var base:Float = k == 0 ? firstUs : cuts[k - 1];
-						var raw:Bytes = NoteForgeCodec.encode(b, from[k], to[k], base);
-						var comp:Bytes = NoteForgeCodec.compress(raw);
-						jobLock.acquire();
-						results[k] = comp;
-						raws[k] = raw.length;
-						finished++;
-						progress = finished / blockCount;
-						jobLock.release();
-					} catch (e:Dynamic) {
-						jobLock.acquire();
-						errors.push(Std.string(e));
-						jobLock.release();
-					}
-				}
-				done.release();
-			});
-		}
-		for(w in 0...workers) done.wait();
-		if (errors.length > 0) throw 'couldnt make the cache: ' + errors[0];
-
-		status = 'writing cache';
-		lock.acquire();
-		try {
-			var f:Int = openForWrite();
-			try {
-				var at:Float = fileEnd;
-				NoteForgeNativeBridge.seek(f, at);
-				for (k in 0...blockCount) {
-					var comp:Bytes = results[k];
-					NoteForgeNativeBridge.write(f, comp, 0, comp.length);
-					var info:BlockInfo = new BlockInfo();
-					info.offset = at;
-					info.comp = comp.length;
-					info.raw = raws[k];
-					info.startUs = k == 0 ? firstUs : cuts[k - 1];
-					info.endUs = k < cuts.length ? cuts[k] : lastUs + 1;
-					var opp:Float = 0, pl:Float = 0, n:Float = 0;
-					for (l in 0...b.laneCount) {
-						var lane:BuilderLane = b.lanes[l];
-						var c:Float = 0;
-						for (i in from[k][l]...to[k][l]) c += lane.counts[i];
-						if(l < b.keys) opp += c;
-						else pl += c;
-						n += to[k][l] - from[k][l];
-					}
-					info.entries = n;
-					info.opp = opp;
-					info.player = pl;
-					entry.blocks.push(info);
-					at += comp.length;
-					results[k] = null;
-				}
-				entries.set(key, entry);
-				writeIndex(f, at);
-				NoteForgeNativeBridge.close(f);
-			} catch(e:Dynamic) {
-				NoteForgeNativeBridge.close(f);
-				throw e;
+		entry.keptNotes = b.keptOverride;
+		// Register block metadata now so gameplay can stream decoded blocks
+		// while the remaining blocks are still being encoded and written.
+		for (k in 0...blockCount) {
+			var info:BlockInfo = new BlockInfo();
+			info.startUs = k == 0 ? firstUs : cuts[k - 1];
+			info.endUs = k < cuts.length ? cuts[k] : lastUs + 1;
+			var opp:Float = 0, pl:Float = 0, n:Float = 0;
+			for (l in 0...b.laneCount) {
+				var lane:BuilderLane = b.lanes[l];
+				var c:Float = 0;
+				for (i in from[k][l]...to[k][l]) c += lane.counts[i];
+				if(l < b.keys) opp += c;
+				else pl += c;
+				n += to[k][l] - from[k][l];
 			}
-		} catch(e:Dynamic) {
-			lock.release();
-			status = null;
-			throw e;
+			info.entries = n;
+			info.opp = opp;
+			info.player = pl;
+			info.ready = false;
+			entry.blocks.push(info);
 		}
+		lock.acquire();
+		entries.set(key, entry);
 		lock.release();
-		maybeCompact();
-		status = null;
-		progress = -1;
+		var cacheRef:NoteForgeCache = this;
+		sys.thread.Thread.create(function() cacheRef.writeEntryBlocks(entry, b, from, to, cuts, firstUs, lastUs, blockCount));
 		return entry;
+	}
+
+	function writeEntryBlocks(entry:CacheEntry, b:NoteForgeBuilder, from:Array<Array<Int>>, to:Array<Array<Int>>,
+		cuts:Array<Float>, firstUs:Float, lastUs:Float, blockCount:Int):Void
+	{
+		writeLock.acquire();
+		status = 'streaming chart blocks';
+		progress = 0;
+		var f:Int = -1;
+		try {
+			f = openForWrite();
+			var at:Float = fileEnd;
+			NoteForgeNativeBridge.seek(f, at);
+			for (k in 0...blockCount) {
+				var base:Float = k == 0 ? firstUs : cuts[k - 1];
+				var raw:Bytes = NoteForgeCodec.encode(b, from[k], to[k], base);
+				var comp:Bytes = NoteForgeCodec.compress(raw);
+				NoteForgeNativeBridge.write(f, comp, 0, comp.length);
+				NoteForgeNativeBridge.flush(f);
+				var info:BlockInfo = entry.blocks[k];
+				info.offset = at;
+				info.comp = comp.length;
+				info.raw = raw.length;
+				at += comp.length;
+				info.ready = true;
+				progress = (k + 1) / blockCount;
+			}
+			fileEnd = at;
+			lock.acquire();
+			try writeIndex(f, at) catch(e:Dynamic) { lock.release(); throw e; }
+			lock.release();
+			NoteForgeNativeBridge.close(f);
+			f = -1;
+			status = null;
+			progress = -1;
+			writeLock.release();
+			maybeCompact();
+			return;
+		} catch(e:Dynamic) {
+			if (f >= 0) try NoteForgeNativeBridge.close(f) catch(closeError:Dynamic) {}
+			var message:String = Std.string(e);
+			for (info in entry.blocks) if (!info.ready) {
+				info.failed = true;
+				info.error = message;
+			}
+			status = null;
+			progress = -1;
+			trace('NoteForge cache stream failed: ' + message);
+			writeLock.release();
+		}
 	}
 
 	function openForWrite():Int
@@ -258,6 +254,7 @@ class NoteForgeCache
 
 	public function maybeCompact(force:Bool = false):Void
 	{
+		writeLock.acquire();
 		lock.acquire();
 		try {
 			var live:Float = liveBytes();
@@ -267,6 +264,7 @@ class NoteForgeCache
 			trace('cache cleanup failed: $e');
 		}
 		lock.release();
+		writeLock.release();
 	}
 
 	function compact():Void
@@ -374,17 +372,31 @@ class NoteForgeCache
 
 class CacheReader
 {
-	var file:Int;
+	var path:String;
+	var file:Int = -1;
 	var buf:Bytes = Bytes.alloc(1 << 16);
 
 	public function new(path:String)
 	{
+		this.path = path;
+	}
+
+	function ensureOpen():Void
+	{
+		if (file >= 0) return;
 		file = NoteForgeNativeBridge.open(path, NoteForgeNativeBridge.READ);
 		if (file < 0) throw 'cant open $path';
 	}
 
 	public function readBlock(info:BlockInfo):Bytes
 	{
+		while (!info.ready && !info.failed) {
+			#if sys
+			Sys.sleep(0.004);
+			#end
+		}
+		if (info.failed) throw info.error != null ? info.error : 'cache block was not written';
+		ensureOpen();
 		if(buf.length < info.comp) buf = Bytes.alloc(info.comp);
 		NoteForgeNativeBridge.readAt(file, info.offset, buf, 0, info.comp);
 		return NoteForgeCodec.decompress(buf, info.comp, info.raw);
@@ -407,6 +419,10 @@ class BlockInfo
 	public var entries:Float = 0;
 	public var opp:Float = 0;
 	public var player:Float = 0;
+	// Runtime only; cache index blocks are ready when loaded from disk.
+	public var ready:Bool = true;
+	public var failed:Bool = false;
+	public var error:String = null;
 
 	public function new() {}
 }
@@ -417,6 +433,7 @@ class CacheEntry
 	public var stamp:String;
 	public var meta:NoteForgeChartMeta;
 	public var keys:Int = 4;
+	public var keptNotes:Float = -1;
 	public var blocks:Array<BlockInfo> = [];
 
 	public function new() {}
@@ -433,6 +450,7 @@ class CacheEntry
 			key: key,
 			stamp: stamp,
 			keys: keys,
+			keptNotes: keptNotes,
 			meta: meta.toObject(),
 			blocks: [for (b in blocks) [b.offset, b.comp, b.raw, b.startUs, b.endUs, b.entries, b.opp, b.player]]
 		};
@@ -443,6 +461,7 @@ class CacheEntry
 		e.key = o.key;
 		e.stamp = o.stamp;
 		e.keys = o.keys != null ? Std.int(o.keys) : 4;
+		e.keptNotes = o.keptNotes != null ? o.keptNotes : -1;
 		e.meta = NoteForgeChartMeta.fromObject(o.meta);
 		var list:Array<Dynamic> = o.blocks;
 		for (a in list) {

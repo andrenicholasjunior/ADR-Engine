@@ -155,6 +155,7 @@ class BaseOptionsMenu extends MusicBeatSubstate
 						curOption.setValue((curOption.getValue() == true) ? false : true);
 						curOption.change();
 						reloadCheckboxes();
+						nextAccept = 4;
 					}
 
 				case KEYBIND:

@@ -68,8 +68,9 @@ class AndresHud extends FlxSpriteGroup
 			var label:FlxText = new FlxText(0, 0, 0, '0', FONT_SIZE);
 			label.wordWrap = false;
 			label.autoSize = true;
+			// A single shadow draw costs two text draws; the 8-way outline costs ten.
 			label.setFormat(Paths.font('FredokaOne-Regular.ttf'), FONT_SIZE, FlxColor.WHITE, CENTER,
-				FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+				FlxTextBorderStyle.SHADOW, FlxColor.BLACK);
 			label.borderSize = 1;
 			label.scrollFactor.set();
 			labels.push(label);

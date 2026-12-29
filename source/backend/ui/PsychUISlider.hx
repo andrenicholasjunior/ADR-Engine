@@ -71,12 +71,11 @@ class PsychUISlider extends FlxSpriteGroup
 			
 			if(movingHandle)
 			{
-				var point:FlxPoint = getScreenPosition(null, camera);
 				var lastValue:Float = FlxMath.roundDecimal(value, decimals);
-				value = Math.max(min, Math.min(max, FlxMath.remapToRange(FlxG.mouse.getPositionInCameraView(camera).x, bar.x, bar.x + bar.width, min, max)));
+				value = FlxMath.roundDecimal(FlxMath.bound(FlxMath.remapToRange(FlxG.mouse.getPositionInCameraView(camera).x, bar.x, bar.x + bar.width, min, max), min, max), decimals);
 				if(this.onChange != null && lastValue != value)
 				{
-					this.onChange(FlxMath.roundDecimal(value, decimals));
+					this.onChange(value);
 					if(broadcastSliderEvent) PsychUIEventHandler.event(CHANGE_EVENT, this);
 				}
 			}

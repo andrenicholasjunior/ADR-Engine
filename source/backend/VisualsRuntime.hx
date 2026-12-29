@@ -879,8 +879,11 @@ class VisualsRuntime
         }
 
         var fingerprint:String = shadersEnabled ? activeIds.join('|') : 'shaders-disabled';
-        var refreshDynamicFilters:Bool = mirrorTransitionRefreshing || screenMirrorRefreshing || bothCameraClipActive;
-        if (fingerprint != lastFingerprint || refreshDynamicFilters)
+        // Shader objects are shared by the filter clones, so uniform updates above
+        // reach the active filters. Only rebuild the camera filter arrays when
+        // the active effect set changes; rebuilding them every frame creates new
+        // arrays and filter clones for the whole song.
+        if (fingerprint != lastFingerprint)
         {
             if (state.camGame != null) state.camGame.setFilters(gameStack);
             if (state.camHUD != null) state.camHUD.setFilters(hudStack);

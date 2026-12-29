@@ -3,6 +3,7 @@ package adr.noteforge;
 import openfl.Vector;
 import openfl.geom.ColorTransform;
 import flixel.FlxBasic;
+import flixel.FlxCamera;
 import flixel.graphics.FlxGraphic;
 import flixel.graphics.frames.FlxFrame;
 import flixel.graphics.tile.FlxDrawQuadsItem;
@@ -39,7 +40,14 @@ class NoteForgeRenderLayer extends FlxBasic
 	public var pxPerMs:Float = 0.45;
 
 	public var skipPx:Float = 1;
+	public var gpuRendering:Bool = false;
+	public var gpuSongTime:Float = 0;
+	var gpu:NoteForgeGpuRenderer = null;
 	public var denseOptimizer:Bool = true;
+	// Explicit overlap removal window in milliseconds. When > 0, the chart
+	// builder already removed overlapping rows and the renderer must draw every
+	// kept row instead of running the automatic pixel/dense skip heuristics.
+	public var overlapMs:Float = 0;
 	// Adaptive overlap culling: skips note heads that would land on the same
 	// pixels in very dense lanes, independent of denseOptimizer.
 	public var overlapCull:Bool = true;
@@ -138,6 +146,32 @@ class NoteForgeRenderLayer extends FlxBasic
 	inline function mine(l:Int):Bool
 		return manual && l >= store.keys;
 
+	public function attachGpu(cam:FlxCamera):Bool
+	{
+		if (gpu == null) gpu = new NoteForgeGpuRenderer(this);
+		if (!gpu.attach(cam)) {
+			gpu = null;
+			gpuRendering = false;
+			return false;
+		}
+		return true;
+	}
+
+	public inline function gpuActive():Bool
+		return gpuRendering && gpu != null && !gpu.failed;
+
+	public inline function gpuRenderer():NoteForgeGpuRenderer
+		return gpu;
+
+	public function sideAlpha(side:Int):Float
+		return tint[side].alphaMultiplier;
+
+	public inline function activeHoldHit(l:Int):Float
+		return l < lastHit.length ? lastHit[l] : Math.NEGATIVE_INFINITY;
+
+	public inline function activeHoldLen(l:Int):Float
+		return l < lastLen.length ? lastLen[l] : 0;
+
 	public function setOpponentAlpha(a:Float):Void
 		tint[NoteForgeStore.OPP].alphaMultiplier = a;
 
@@ -176,6 +210,14 @@ class NoteForgeRenderLayer extends FlxBasic
 			lastHit[l] = store.lastBefore(l, songTime);
 			lastLen[l] = store.lastLen;
 		}
+		gpuSongTime = songTime;
+		if (gpuActive()) {
+			renderGpuFrame(songTime);
+			if(drawnNotes > maxDrawn) maxDrawn = drawnNotes;
+			if(skippedNotes > maxSkipped) maxSkipped = skippedNotes;
+			if(compactedNotes > maxCompacted) maxCompacted = compactedNotes;
+			return;
+		}
 		for (side in 0...2) {
 			quads = 0;
 			indices = sideIndices[side];
@@ -201,14 +243,69 @@ class NoteForgeRenderLayer extends FlxBasic
 		if(compactedNotes > maxCompacted) maxCompacted = compactedNotes;
 	}
 
-	inline function centreX(l:Int):Float
+	public inline function centreX(l:Int):Float
 	{
 		var k:Int = l % store.keys;
 		return strumX[l] + skin.tileW[skin.strum[k]] / 2;
 	}
 
-	inline function centreY(l:Int):Float
+	public inline function centreY(l:Int):Float
 		return strumY + skin.tileH[skin.strum[l % store.keys]] / 2;
+
+	function renderGpuFrame(songTime:Float):Void
+	{
+		var keys:Int = store.keys;
+		for (side in 0...2) {
+			quads = 0;
+			indices = sideIndices[side];
+			transforms = sideTransforms[side];
+			if (side == NoteForgeStore.PLAYER || showOpponent) {
+				if (showStrums) for (k in 0...keys) drawStrum(
+					(side == NoteForgeStore.OPP ? 0 : keys) + k, songTime);
+				if (side == NoteForgeStore.PLAYER ? splashPlayer : splashOpp) for (k in 0...keys)
+					drawSplash((side == NoteForgeStore.OPP ? 0 : keys) + k, songTime);
+			}
+			indices.length = quads;
+			transforms.length = quads * 6;
+			sideQuads[side] = quads;
+		}
+		skippedNotes = 0;
+		compactedNotes = 0;
+		drawnNotes = showNotes ? countGpuVisible(songTime) : 0;
+	}
+
+	function countGpuVisible(songTime:Float):Int
+	{
+		if (!showNotes || store == null || skin == null || pxPerMs <= 0) return 0;
+		var blocks:Array<NoteForgeBlock> = store.blocks;
+		if (blocks.length == 0) return 0;
+		var keys:Int = store.keys;
+		var total:Int = 0;
+		for (l in 0...store.laneCount) {
+			if (l < keys && !showOpponent) continue;
+			var k:Int = l % keys;
+			var noteId:Int = skin.note[k];
+			if (noteId < 0) continue;
+			var sy:Float = centreY(l);
+			var span:Float = Math.abs(farY - sy);
+			var noteH:Float = skin.tileH[noteId];
+			var tEnd:Float = songTime + (span + noteH) / pxPerMs;
+			var from:Float = songTime;
+			var firstBlock:Int = store.blockAt(from);
+			var lastBlock:Int = store.blockAt(tEnd);
+			if (lastBlock >= blocks.length) lastBlock = blocks.length - 1;
+			while (lastBlock >= firstBlock && blocks[lastBlock].startMs >= tEnd) lastBlock--;
+			for (bi in firstBlock...lastBlock + 1) {
+				var bl:Array<LaneData> = blocks[bi].lanes;
+				if (bl == null || l >= bl.length) continue;
+				var ld:LaneData = bl[l];
+				if (ld == null) continue;
+				var visible:Int = ld.lowerBound(tEnd) - ld.lowerBound(from);
+				if (visible > 0) total += visible;
+			}
+		}
+		return total;
+	}
 
 	function drawStrum(l:Int, t:Float):Void
 	{
@@ -318,9 +415,9 @@ class NoteForgeRenderLayer extends FlxBasic
 			// lane by spreading the draw step across the lane's pixel span. This
 			// keeps the stacked-note look while cutting quads from 100k+ to a few
 			// hundred, even when the Dense Optimizer option is off.
-			var manualSkipMs:Float = skipPx > 0 ? skipPx / pxPerMs : 0;
+			var manualSkipMs:Float = (overlapMs <= 0 && skipPx > 0) ? skipPx / pxPerMs : 0;
 			var autoSkipMs:Float = 0;
-			if (overlapCull && visible > LANE_VISUAL_BUDGET && pxPerMs > 0)
+			if (overlapMs <= 0 && overlapCull && visible > LANE_VISUAL_BUDGET && pxPerMs > 0)
 			{
 				var spanMs:Float = tEnd - from;
 				if (spanMs > 0) autoSkipMs = spanMs / LANE_VISUAL_BUDGET;
@@ -329,7 +426,7 @@ class NoteForgeRenderLayer extends FlxBasic
 
 			var denseId:Int = skin.denseNote[k];
 			var noteId:Int = skin.note[k];
-			if (denseOptimizer && noteId >= 0 && denseId >= 0 && visible > DENSE_LANE_THRESHOLD) {
+			if (overlapMs <= 0 && denseOptimizer && noteId >= 0 && denseId >= 0 && visible > DENSE_LANE_THRESHOLD) {
 				laneMerge[l] = true;
 			} else {
 				total += visible;
@@ -338,7 +435,7 @@ class NoteForgeRenderLayer extends FlxBasic
 
 		// If the remaining individual lanes still exceed the frame budget, merge
 		// the heaviest eligible lanes first until the total fits.
-		while (total > NOTE_QUAD_BUDGET) {
+		while (overlapMs <= 0 && total > NOTE_QUAD_BUDGET) {
 			var best:Int = -1;
 			var bestVisible:Int = 1;
 			for (k in 0...keys) {
@@ -554,6 +651,7 @@ class NoteForgeRenderLayer extends FlxBasic
 		var skinRects:Vector<Float> = skin.rects;
 		for (cam in cameras) {
 			if(cam == null || !cam.visible || !cam.exists) continue;
+			if (gpu != null && gpuActive()) gpu.syncCamera(cam);
 			for (side in 0...2) {
 				var n:Int = sideQuads[side];
 				if(n == 0) continue;
@@ -597,6 +695,12 @@ class NoteForgeRenderLayer extends FlxBasic
 
 	override function destroy():Void
 	{
+		if (gpu != null) {
+			var g:NoteForgeGpuRenderer = gpu;
+			gpu = null;
+			gpuRendering = false;
+			try g.dispose() catch (e:Dynamic) {}
+		}
 		for (f in frames) f.destroy();
 		frames = [];
 		if(graphic != null) {

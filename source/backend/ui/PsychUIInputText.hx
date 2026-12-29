@@ -148,13 +148,15 @@ class PsychUIInputText extends FlxSpriteGroup
 						{
 							var start:String = deletedText.substring(0, space+1);
 							var end:String = text.substring(caretIndex);
-							caretIndex -= Std.int(Math.max(0, text.length - (start.length + end.length)));
+							var newCaret:Int = caretIndex - Std.int(Math.max(0, text.length - (start.length + end.length)));
+							@:bypassAccessor caretIndex = newCaret;
 							text = start + end;
 						}
 						else
 						{
-							text = text.substring(caretIndex);
-							caretIndex = 0;
+							var oldCaret:Int = caretIndex;
+							@:bypassAccessor caretIndex = 0;
+							text = text.substring(oldCaret);
 						}
 						selectIndex = -1;
 						if(onChange != null) onChange(lastText, text);
@@ -271,8 +273,10 @@ class PsychUIInputText extends FlxSpriteGroup
 				else
 				{
 					var lastText = text;
-					text = text.substring(0, caretIndex-1) + text.substring(caretIndex);
-					caretIndex--;
+					var oldCaret:Int = caretIndex;
+					var newCaret:Int = oldCaret - 1;
+					@:bypassAccessor caretIndex = newCaret;
+					text = text.substring(0, newCaret) + text.substring(oldCaret);
 					if(onChange != null) onChange(lastText, text);
 					if(broadcastInputTextEvent) PsychUIEventHandler.event(CHANGE_EVENT, this);
 				}
@@ -471,6 +475,13 @@ class PsychUIInputText extends FlxSpriteGroup
 	{
 		if(textObj == null || !textObj.exists) return;
 
+		var maxIndex:Int = (text != null) ? text.length : 0;
+		if(caretIndex < 0) @:bypassAccessor caretIndex = 0;
+		else if(caretIndex > maxIndex) @:bypassAccessor caretIndex = maxIndex;
+
+		if(selectIndex < -1) selectIndex = -1;
+		else if(selectIndex > maxIndex) selectIndex = maxIndex;
+
 		var textField = textObj.textField;
 		textField.setSelection(caretIndex, caretIndex);
 		_caretTime = 0;
@@ -606,26 +617,32 @@ class PsychUIInputText extends FlxSpriteGroup
 	var _boundaries:Array<Float> = [];
 	function set_text(v:String)
 	{
-		for (i in 0..._boundaries.length) _boundaries.pop();
+		if (_boundaries == null) return '';
+
+		_boundaries.resize(0);
 		v = filter(v);
 
-		textObj.text = '';
-		if(v != null && v.length > 0)
+		var displayText = new StringBuf();
+		if (v != null && v.length > 0)
 		{
-			if(v.length > 1)
+			for (i in 0...v.length)
 			{
-				for (i in 0...v.length)
-				{
-					var toPrint:String = v.substr(i, 1);
-					if(toPrint == '\n') toPrint = ' ';
-					textObj.textField.appendText(!passwordMask ? toPrint : '*');
-					_boundaries.push(textObj.textField.textWidth);
-				}
+				var character = v.substr(i, 1);
+				if (character == '\n') character = ' ';
+				displayText.add(passwordMask ? '*' : character);
 			}
-			else
+		}
+
+		// Assign the complete text only once.
+		textObj.text = displayText.toString();
+
+		// Calculate the width of each character for caret positioning.
+		if (v != null && v.length > 0)
+		{
+			for (i in 0...v.length)
 			{
-				textObj.text = !passwordMask ? v : '*';
-				_boundaries.push(textObj.textField.textWidth);
+				var bounds = textObj.textField.getCharBoundaries(i);
+				_boundaries.push(bounds != null ? bounds.x + bounds.width : textObj.textField.textWidth);
 			}
 		}
 		text = v;

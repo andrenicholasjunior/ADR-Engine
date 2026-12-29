@@ -240,7 +240,25 @@ class PlayState extends MusicBeatState
 	public var botplayTxt:FlxText;
 	public var gameplayInfoText:FlxText;
 	private var gameplayInfoRefresh:Float = 0;
+	private var gameplayInfoFrames:Int = 12;
+	private var hudTextTimer:Float = 1;
+	private var hudTextFrames:Int = 8;
 	private var lastLegacyHud:Null<Bool> = null;
+
+	// Temporary frame-time logger. Remove after the remaining lag is located.
+	#if cpp
+	private var profStartWall:Float = 0;
+	private var profFrames:Int = 0;
+	private var profWrites:Int = 0;
+	private var profPreUpdate:Float = 0;
+	private var profSuper:Float = 0;
+	private var profVisuals:Float = 0;
+	private var profForge:Float = 0;
+	private var profHud:Float = 0;
+	private var profScripts:Float = 0;
+	private var profDraw:Float = 0;
+	private var profPreDrawTime:Float = 0;
+	#end
 
 	public var iconP1:HealthIcon;
 	public var iconP2:HealthIcon;
@@ -743,7 +761,7 @@ class PlayState extends MusicBeatState
 			botplayTxt.y = timeBar.y - 78;
 
 		gameplayInfoText = new FlxText(FlxG.width - 470, 10, 460, '', 16);
-		gameplayInfoText.setFormat(Paths.font('vcr.ttf'), 16, FlxColor.WHITE, RIGHT, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+		gameplayInfoText.setFormat(Paths.font('vcr.ttf'), 16, FlxColor.WHITE, RIGHT, FlxTextBorderStyle.SHADOW, FlxColor.BLACK);
 		gameplayInfoText.scrollFactor.set();
 		gameplayInfoText.borderSize = 1.25;
 		gameplayInfoText.cameras = [camHUD];
@@ -827,6 +845,16 @@ class PlayState extends MusicBeatState
 		splash.alpha = 0.000001; //cant make it invisible or it won't allow precaching
 
 		super.create();
+
+		#if cpp
+		sys.io.File.saveContent('/tmp/adr_profile.log', 'ADR profile: ' + (SONG != null ? SONG.song : songName) + '\n');
+		profStartWall = haxe.Timer.stamp();
+		profFrames = 0;
+		profWrites = 0;
+		profPreUpdate = profSuper = profVisuals = profForge = profHud = profScripts = profDraw = 0;
+		FlxG.signals.preDraw.add(profOnPreDraw);
+		FlxG.signals.postDraw.add(profOnPostDraw);
+		#end
 
 		// Load the song's Visuals Editor project after stage scripts and
 		// onCreatePost have finished setting up camera filters. The active mod's
@@ -1377,7 +1405,7 @@ class PlayState extends MusicBeatState
 			hudPlayerNpsTimes.push(Conductor.songPosition);
 		}
 		noteCountTimes.push(Conductor.songPosition);
-		updateScoreText();
+		if (noteForge == null) updateScoreText();
 	}
 
 	public function setChartNoteStats(playerCount:Float, opponentCount:Float, playerTotal:Float, opponentTotal:Float, playerNPS:Float, opponentNPS:Float):Void
@@ -1430,7 +1458,7 @@ class PlayState extends MusicBeatState
 	private inline function isLegacyHudActive():Bool
 		return !PauseSubState.isVisualsEditorOpen;
 
-	private function updateAndresHud():Void
+	private function updateAndresHud(elapsed:Float = 0):Void
 	{
 		if(andresHud == null) return;
 		var legacyHud:Bool = isLegacyHudActive();
@@ -1445,6 +1473,9 @@ class PlayState extends MusicBeatState
 					botplayTxt.y = ClientPrefs.data.downScroll ? healthBar.y + 70 : healthBar.y - 90;
 			}
 			gameplayInfoRefresh = 1;
+			gameplayInfoFrames = 12;
+			hudTextTimer = 1;
+			hudTextFrames = 8;
 			updateScoreText();
 		}
 		andresHud.visible = ClientPrefs.data.enableAndresHud;
@@ -1458,7 +1489,11 @@ class PlayState extends MusicBeatState
 		{
 			var showInfo:Bool = legacyHud && !ClientPrefs.data.hideHud && ClientPrefs.data.infoDisplay != 'Off';
 			if(gameplayInfoText.visible != showInfo) gameplayInfoText.visible = showInfo;
-			if(showInfo) refreshGameplayInfo();
+			if(showInfo)
+		{
+			if (gameplayInfoFrames >= 12) refreshGameplayInfo(true);
+			else refreshGameplayInfo();
+		}
 		}
 
 		andresHud.setBotplayMode(cpuControlled);
@@ -1470,28 +1505,38 @@ class PlayState extends MusicBeatState
 		if(colorChar != null) andresHud.setOpponentColor(colorChar.healthColorArray);
 
 		var useChartProgress:Bool = noteForge != null && chartNoteTotalsReady;
-		var opponent:Float = Math.ffloor((useChartProgress ? opponentChartPassedCount : opponentNoteCount) + 0.5);
-		var player:Float = Math.ffloor((useChartProgress ? playerChartPassedCount : playerNoteCount) + 0.5);
-		var total:Float = Math.ffloor(opponent + player);
-		var oppNps:Float = Math.ffloor((useChartProgress ? chartOpponentNPSValue : hudOpponentNPS) + 0.5);
-		var oppMaxNps:Float = Math.ffloor((useChartProgress ? chartOpponentMaxNPSValue : hudOpponentNPSMax) + 0.5);
-		var plrNps:Float = Math.ffloor((useChartProgress ? chartPlayerNPSValue : hudPlayerNPS) + 0.5);
-		var plrMaxNps:Float = Math.ffloor((useChartProgress ? chartPlayerMaxNPSValue : hudPlayerNPSMax) + 0.5);
-		var commas:Bool = ClientPrefs.data.addCommaOnEveryThirdDigit;
+		hudTextTimer += elapsed;
+		hudTextFrames++;
+		var refreshText:Bool = hudTextFrames >= 8;
+		if (refreshText) {
+			hudTextTimer = 0;
+			hudTextFrames = 0;
+		}
+		if (refreshText && ClientPrefs.data.enableAndresHud)
+		{
+			var opponent:Float = Math.ffloor((useChartProgress ? opponentChartPassedCount : opponentNoteCount) + 0.5);
+			var player:Float = Math.ffloor((useChartProgress ? playerChartPassedCount : playerNoteCount) + 0.5);
+			var total:Float = Math.ffloor(opponent + player);
+			var oppNps:Float = Math.ffloor((useChartProgress ? chartOpponentNPSValue : hudOpponentNPS) + 0.5);
+			var oppMaxNps:Float = Math.ffloor((useChartProgress ? chartOpponentMaxNPSValue : hudOpponentNPSMax) + 0.5);
+			var plrNps:Float = Math.ffloor((useChartProgress ? chartPlayerNPSValue : hudPlayerNPS) + 0.5);
+			var plrMaxNps:Float = Math.ffloor((useChartProgress ? chartPlayerMaxNPSValue : hudPlayerNPSMax) + 0.5);
+			var commas:Bool = ClientPrefs.data.addCommaOnEveryThirdDigit;
 
-		andresHud.setValues(
-			formatNoteCount(oppNps, commas) + ' / ' + formatNoteCount(oppMaxNps, commas),
-			formatNoteCount(opponent, commas),
-			formatNoteCount(total, commas),
-			formatNoteCount(player, commas),
-			formatNoteCount(plrNps, commas) + ' / ' + formatNoteCount(plrMaxNps, commas));
+			andresHud.setValues(
+				formatNoteCount(oppNps, commas) + ' / ' + formatNoteCount(oppMaxNps, commas),
+				formatNoteCount(opponent, commas),
+				formatNoteCount(total, commas),
+				formatNoteCount(player, commas),
+				formatNoteCount(plrNps, commas) + ' / ' + formatNoteCount(plrMaxNps, commas));
 
-		var scoreText:String = formatNoteCount(songScore, commas);
-		if(songScore < 0) scoreText = '-' + formatNoteCount(-songScore, commas);
-		var misses:Float = Math.ffloor(Math.max(0, songMisses) + 0.5);
-		var accPercent:Int = Std.int(Math.floor(Math.max(0, ratingPercent) * 100 + 0.5));
-		andresHud.setNormalText('[Score: ' + scoreText + '] [Misses: ' + formatNoteCount(misses, false)
-			+ '] [Accuracy: ' + accPercent + '%]');
+			var scoreText:String = formatNoteCount(songScore, commas);
+			if(songScore < 0) scoreText = '-' + formatNoteCount(-songScore, commas);
+			var misses:Float = Math.ffloor(Math.max(0, songMisses) + 0.5);
+			var accPercent:Int = Std.int(Math.floor(Math.max(0, ratingPercent) * 100 + 0.5));
+			andresHud.setNormalText('[Score: ' + scoreText + '] [Misses: ' + formatNoteCount(misses, false)
+				+ '] [Accuracy: ' + accPercent + '%]');
+		}
 	}
 
 	private function refreshGameplayInfo(force:Bool = false):Void
@@ -1506,8 +1551,10 @@ class PlayState extends MusicBeatState
 			return;
 		}
 		gameplayInfoRefresh += FlxG.elapsed;
-		if(!force && gameplayInfoRefresh < 0.1) return;
+		gameplayInfoFrames++;
+		if(!force && gameplayInfoFrames < 12) return;
 		gameplayInfoRefresh = 0;
+		gameplayInfoFrames = 0;
 
 		var useChartProgress:Bool = noteForge != null && chartNoteTotalsReady;
 		var lines:Array<String> = [];
@@ -1573,7 +1620,8 @@ class PlayState extends MusicBeatState
 			var tempScore:String = 'Score: ' + scoreText
 				+ (!instakillOnMiss ? ' | Misses: ' + formatNoteCount(songMisses, false) : '')
 				+ ' | Rating: ' + str;
-			scoreTxt.text = tempScore + '\n';
+			var nextText:String = tempScore + '\n';
+			if (scoreTxt.text != nextText) scoreTxt.text = nextText;
 			return;
 		}
 		// 1.0.4 HUD used by the Visuals Editor preview.
@@ -1584,8 +1632,9 @@ class PlayState extends MusicBeatState
 		var total:Float = getScoreTextTotalNoteCount();
 		var nps:Float = Math.ffloor((useChartProgress ? chartNPSValue : noteNPS) + 0.5);
 		var maxNPS:Float = Math.ffloor((useChartProgress ? chartMaxNPSValue : noteNPSMax) + 0.5);
-		scoreTxt.text = formatNoteCount(opponent) + ' + ' + formatNoteCount(player)
+		var nextText:String = formatNoteCount(opponent) + ' + ' + formatNoteCount(player)
 			+ ' = ' + formatNoteCount(total) + ' | ' + formatNoteCount(nps) + ' NPS (MAX: ' + formatNoteCount(maxNPS) + ')';
+		if (scoreTxt.text != nextText) scoreTxt.text = nextText;
 	}
 
 	public dynamic function fullComboFunction()
@@ -2291,8 +2340,89 @@ class PlayState extends MusicBeatState
 	}
 	#end
 
+	#if cpp
+	function profOnPreDraw():Void
+	{
+		profPreDrawTime = haxe.Timer.stamp();
+	}
+
+	function profOnPostDraw():Void
+	{
+		if (profPreDrawTime > 0)
+		{
+			profDraw += (haxe.Timer.stamp() - profPreDrawTime) * 1000;
+			profPreDrawTime = 0;
+		}
+	}
+
+	function profTick(updateStart:Float):Void
+	{
+		profFrames++;
+		var totalUpdate:Float = (haxe.Timer.stamp() - updateStart) * 1000;
+		var measured:Float = profSuper + profVisuals + profForge + profHud + profScripts;
+		profPreUpdate += totalUpdate > measured ? totalUpdate - measured : 0;
+		var wall:Float = haxe.Timer.stamp() - profStartWall;
+		if (wall >= 1 && profFrames > 0 && profWrites < 40)
+		{
+			var n:Float = profFrames;
+			var gpuMs:Float = 0;
+			var calls:Int = 0;
+			var gpuOk:Bool = false;
+			var gpuFailed:Bool = false;
+			var drawn:Int = 0;
+			var skipped:Float = 0;
+			var blocks:Int = 0;
+			if (noteForge != null && noteForge.layer != null)
+			{
+				gpuOk = noteForge.layer.gpuActive();
+				drawn = noteForge.layer.drawnNotes;
+				skipped = noteForge.layer.skippedNotes + noteForge.layer.compactedNotes;
+				blocks = noteForge.store != null ? noteForge.store.blocks.length : 0;
+				var gpu = noteForge.layer.gpuRenderer();
+				if (gpu != null)
+				{
+					gpuFailed = gpu.failed;
+					gpuMs = gpu.lastDrawMs;
+					calls = gpu.lastDrawCalls;
+				}
+			}
+			var line:String = 'fps=' + (Math.round(n / wall * 10) / 10)
+				+ ' update=' + (Math.round(profPreUpdate / n * 100) / 100)
+				+ ' super=' + (Math.round(profSuper / n * 100) / 100)
+				+ ' visuals=' + (Math.round(profVisuals / n * 100) / 100)
+				+ ' forge=' + (Math.round(profForge / n * 100) / 100)
+				+ ' hud=' + (Math.round(profHud / n * 100) / 100)
+				+ ' scripts=' + (Math.round(profScripts / n * 100) / 100)
+				+ ' draw=' + (Math.round(profDraw / n * 100) / 100)
+				+ ' gpuDraw=' + (Math.round(gpuMs * 100) / 100)
+				+ ' calls=' + calls
+				+ ' gpuOk=' + gpuOk + ' gpuFailed=' + gpuFailed
+				+ ' drawn=' + drawn + ' skipped=' + Math.round(skipped)
+				+ ' blocks=' + blocks
+				+ ' time=' + Math.round(Conductor.songPosition) + 'ms'
+				+ ' filters=' + (camGame != null && camGame.filters != null ? camGame.filters.length : 0)
+				+ '/' + (camHUD != null && camHUD.filters != null ? camHUD.filters.length : 0)
+				+ ' rate=' + playbackRate + ' shaders=' + ClientPrefs.data.shaders
+				+ ' fpsLimit=' + FlxG.drawFramerate + '\n';
+			try {
+				var profOut = sys.io.File.append('/tmp/adr_profile.log', false);
+				profOut.writeString(line);
+				profOut.close();
+			} catch (e:Dynamic) {}
+			profWrites++;
+			profStartWall = haxe.Timer.stamp();
+			profFrames = 0;
+			profPreUpdate = profSuper = profVisuals = profForge = profHud = profScripts = profDraw = 0;
+		}
+	}
+	#end
+
 	override public function update(elapsed:Float)
 	{
+		#if cpp
+		var profUpdateStart:Float = haxe.Timer.stamp();
+		var profT:Float = profUpdateStart;
+		#end
 		if(!inCutscene && !paused && !freezeCamera) {
 			FlxG.camera.followLerp = 0.04 * cameraSpeed * playbackRate;
 			var idleAnim:Bool = (boyfriend.getAnimationName().startsWith('idle') || boyfriend.getAnimationName().startsWith('danceLeft') || boyfriend.getAnimationName().startsWith('danceRight'));
@@ -2307,6 +2437,10 @@ class PlayState extends MusicBeatState
 		}
 		else FlxG.camera.followLerp = 0;
 		callOnScripts('onUpdate', [elapsed]);
+		#if cpp
+		profScripts += (haxe.Timer.stamp() - profT) * 1000;
+		profT = haxe.Timer.stamp();
+		#end
 
 		#if desktop
 		if(andresVisualizer != null)
@@ -2323,8 +2457,16 @@ class PlayState extends MusicBeatState
 		#end
 
 		super.update(elapsed);
+		#if cpp
+		profSuper += (haxe.Timer.stamp() - profT) * 1000;
+		profT = haxe.Timer.stamp();
+		#end
 		updateStageFragShader(elapsed);
 		VisualsRuntime.update(this, Conductor.songPosition / 1000);
+		#if cpp
+		profVisuals += (haxe.Timer.stamp() - profT) * 1000;
+		profT = haxe.Timer.stamp();
+		#end
 		#if cpp
 		if(ClientPrefs.data.disableGCLag)
 		{
@@ -2524,14 +2666,24 @@ class PlayState extends MusicBeatState
 		#end
 
 		#if cpp
+		profT = haxe.Timer.stamp();
 		if(noteForge != null && !paused) noteForge.update(elapsed, Conductor.songPosition);
+		profForge += (haxe.Timer.stamp() - profT) * 1000;
+		profT = haxe.Timer.stamp();
 		#end
 		// NoteForge supplies multiplicity-aware chart NPS; legacy charts use hit events.
 		if(!paused && noteForge == null) updateNoteNPS();
-		updateAndresHud();
+		updateAndresHud(elapsed);
 
+		#if cpp
+		profHud += (haxe.Timer.stamp() - profT) * 1000;
+		profT = haxe.Timer.stamp();
+		#end
 		if(!ClientPrefs.data.disableScriptVariableSync) setOnScripts('botPlay', cpuControlled);
 		callOnScripts('onUpdatePost', [elapsed]);
+		#if cpp
+		profScripts += (haxe.Timer.stamp() - profT) * 1000;
+		#end
 		// Sort only after followStrumNote and onUpdatePost have finalized this
 		// frame's note positions. This is the depth-order stage, not spawn-time
 		// sorting (unspawnNotes remains chronologically ascending).
@@ -2562,6 +2714,9 @@ class PlayState extends MusicBeatState
 			if(FlxG.game != null) @:privateAccess FlxG.game._accumulator = FlxG.game._stepMS;
 			renderFrameReady = true;
 		}
+		#end
+		#if cpp
+		profTick(profUpdateStart);
 		#end
 	}
 
@@ -3387,7 +3542,7 @@ class PlayState extends MusicBeatState
 		// Optimized NoteField stats refresh after hit processing. Defer only the combined
 		// number glyph until that refresh so it uses the exact same total as ScoreTxt.
 		var deferCombinedNumber:Bool = ClientPrefs.data.countBothNumbers && noteForge != null;
-		if (deferCombinedNumber) pendingCombinedCountPopup = true;
+		if (deferCombinedNumber && !suppressVisual) pendingCombinedCountPopup = true;
 
 		// popUpScore is reached for successful player note heads in both the normal
 		// and optimized input paths. Track them even while the display option is off.
@@ -3404,7 +3559,7 @@ class PlayState extends MusicBeatState
 			: Math.abs(diff);
 		if (!cpuControlled && vocals != null) vocals.volume = 1;
 
-		if (!ClientPrefs.data.comboStacking && comboGroup.members.length > 0)
+				if (!suppressVisual && !ClientPrefs.data.comboStacking && comboGroup.members.length > 0)
 			for (spr in comboGroup.members.copy())
 				if (spr != null) __freePopUpSprite(spr);
 
@@ -4036,6 +4191,10 @@ class PlayState extends MusicBeatState
 	}
 
 	override function destroy() {
+		#if cpp
+		try FlxG.signals.preDraw.remove(profOnPreDraw) catch (e:Dynamic) {}
+		try FlxG.signals.postDraw.remove(profOnPostDraw) catch (e:Dynamic) {}
+		#end
 		removeStageFragShader();
 		VisualsRuntime.clear(this);
 		#if desktop
